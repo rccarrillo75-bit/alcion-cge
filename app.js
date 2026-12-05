@@ -33,8 +33,56 @@ $('#f-entrar').onsubmit = async e => {
   $('#entrar').hidden = true; abrir(data.user);
 };
 
+// ---------- 2.0.13: tengo invitación (alta cerrada: solo con el correo y el código que dio el administrador) ----------
+$('#b-invitacion').onclick = () => { $('#f-invitacion').hidden = !$('#f-invitacion').hidden; $('#f-entrar').hidden = !$('#f-invitacion').hidden; };
+$('#f-invitacion').onsubmit = async e => {
+  e.preventDefault(); const err = $('#e-invitacion'); err.textContent = '';
+  const correo = $('#i-correo').value.trim().toLowerCase(), codigo = $('#i-codigo').value.trim().toUpperCase();
+  if ($('#i-clave').value !== $('#i-clave2').value) { err.textContent = 'Las dos contraseñas no son iguales.'; return; }
+  const b = e.target.querySelector('button'); b.disabled = true; b.textContent = 'Creando…';
+  const { data, error } = await sb.auth.signUp({ email: correo, password: $('#i-clave').value, options: { data: { codigo } } });
+  b.disabled = false; b.textContent = 'Crear mi acceso';
+  if (error) { err.textContent = 'No se pudo: revisa que el correo y el código sean exactamente los de la invitación y que no haya vencido (dura 7 días). Si ya tenías acceso, entra con tu contraseña.'; return; }
+  if (data.session) { $('#entrar').hidden = true; return abrir(data.user); }
+  err.className = 'ok';
+  err.textContent = 'Listo. Te llegó un correo para confirmar: ábrelo, confirma y vuelve aquí a entrar con tu correo y tu contraseña.';
+};
+
+// ---------- 2.0.13: quién soy (fundador, admin o colaborador) y qué puedo hacer en cada negocio ----------
+async function cargarPerfil() {
+  S.yo = { rol: 'fundador', legado: true, permisos: {}, correos: {} };      // nube sin la migración 2.0.13: como antes
+  const { data, error } = await sb.from('miembros').select('id,rol,cuenta,estado').eq('user_id', S.usuario.id);
+  if (error || !data || !data.length) return;
+  const orden = { fundador: 0, admin: 1, colaborador: 2, taller: 3 };
+  const m = data.filter(x => x.estado === 'activo').sort((a, b) => (orden[a.rol] ?? 9) - (orden[b.rol] ?? 9))[0];
+  if (!m) { S.yo = { rol: 'sin_acceso', legado: false, permisos: {}, correos: {} }; return; }
+  S.yo = { rol: m.rol, id: m.id, cuenta: m.cuenta, legado: false, permisos: {}, correos: {} };
+  if (m.rol === 'colaborador') {
+    const { data: mn } = await sb.from('miembro_negocios').select('negocio,permisos').eq('miembro', m.id);
+    (mn || []).forEach(x => { S.yo.permisos[x.negocio] = x.permisos || []; });
+  } else {
+    const { data: gente } = await sb.from('miembros').select('user_id,correo');
+    (gente || []).forEach(x => { S.yo.correos[x.user_id] = x.correo; });
+  }
+  $('#nav-plataforma').hidden = m.rol !== 'fundador';
+}
+const esAdmin = () => ['fundador', 'admin'].includes((S.yo || {}).rol);
+function puede(permiso, negocio) {
+  if (esAdmin()) return true;
+  return ((S.yo.permisos || {})[negocio || S.negocio] || []).includes(permiso);
+}
+const NOMBRE_ROL = { fundador: 'Fundador', admin: 'Administrador', colaborador: 'Colaborador', taller: 'Laptop (taller)' };
+const PERMISOS = [
+  ['ordenar', 'Pedir cosas a Alción', 'Crea órdenes y elige propuestas para producir.'],
+  ['subir', 'Subir material', 'Fotos, videos y notas de voz para el cliente.'],
+  ['programar', 'Programar lo aprobado', 'Solo lo que el administrador ya aprobó.'],
+  ['meta', 'Ver el gasto de Meta', 'Inversión y costo por resultado de los anuncios.'],
+  ['aprobar', 'Aprobar en tu nombre', 'Publicar, gastar y enviar. Normalmente solo el administrador.']];
+
 async function abrir(usuario) {
   S.usuario = usuario; $('#app').hidden = false;
+  await cargarPerfil();
+  if (S.yo.rol === 'sin_acceso') { $('#vista').innerHTML = '<p class="vacio">Tu acceso está pausado. Habla con el administrador de tu cuenta.</p>'; return; }
   await cargarNegocios(); escucharCambios(); pedirPermisoAvisos(); revisarCompartido();
   mostrar(S.vista); estadoLaptop(); insignia(); revisarVersion(); setTimeout(iniciarGuia, 900); setInterval(() => { estadoLaptop(); insignia(); }, 30000);
   setInterval(revisarVersion, 6 * 3600 * 1000);
@@ -45,7 +93,7 @@ async function cargarNegocios() {
   S.negocios = data || [];
   if (!S.negocios.find(n => n.id === S.negocio)) S.negocio = (S.negocios[0] || {}).id || '';
   $('#negocio').innerHTML = (S.negocios.map(n => `<option value="${h(n.id)}">${h(n.nombre)}</option>`).join('') || '<option value="">Sin negocios todavía</option>')
-    + '<option value="__nuevo">＋ Nuevo cliente…</option>';
+    + (esAdmin() ? '<option value="__nuevo">＋ Nuevo cliente…</option>' : '');   // 2.0.13: crear negocios es del administrador
   $('#negocio').value = S.negocio;
 }
 $('#negocio').onchange = e => {
@@ -119,16 +167,19 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => mostrar(b
 $('#b-ajustes').onclick = () => mostrar('ajustes');   // 2.0.11: tuerca siempre a mano
 function mostrar(v) {
   S.vista = v; document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
-  ({ inicio: vInicio, ordenes: vOrdenes, metricas: vMetricas, bandeja: vBandeja, capturar: vCapturar, ajustes: vAjustes }[v] || vInicio)();
+  ({ inicio: vInicio, ordenes: vOrdenes, metricas: vMetricas, bandeja: vBandeja, capturar: vCapturar, ajustes: vAjustes,
+     usuarios: vUsuarios, plataforma: vPlataforma }[v] || vInicio)();
 }
 
 // ---------- Hoy: orden + lo que espera tu sí ----------
 function cajaOrden() {
+  if (!puede('ordenar')) return `<div class="card peq muted">Puedes ver ${h(nombreNegocio(S.negocio))}. Para pedirle cosas a Alción, el administrador debe darte el permiso «Pedir cosas a Alción».</div>`;
   return `<div class="card"><div class="orden"><textarea id="o-texto" rows="2" placeholder="Dile a Alción: «haz…», «corrige…»"></textarea>
     <button class="mic" id="o-mic" aria-label="Dictar">🎙</button></div>
     <div class="fila" style="margin-top:8px"><span class="muted peq" id="o-para">Para ${h(nombreNegocio(S.negocio))}</span><button class="btn" id="o-enviar" style="flex:none">Enviar</button></div></div>`;
 }
 function activarOrden(despues) {
+  if (!$('#o-mic')) return;
   $('#o-mic').onclick = () => dictar($('#o-texto'), $('#o-mic'));
   $('#o-texto').oninput = () => { if (!$('#o-texto').value) S.porVoz = false; };
   $('#o-enviar').onclick = async () => {
@@ -190,7 +241,7 @@ function tarjetaPropuesta(p) {
     ${p.idea ? `<div class="peq" style="margin-top:4px">${h(p.idea)}</div>` : ''}
     ${p.efemeride ? `<div class="muted peq">🎄 ${h(p.efemeride)}</div>` : ''}
     ${p.por_que ? `<div class="muted peq">Por qué: ${h(p.por_que)}</div>` : ''}
-    <div class="fila" style="margin-top:8px"><button class="ghost" data-prop="${h(p.id)}" data-d="no">No</button><button class="ghost" data-prop="${h(p.id)}" data-d="cambiar">Cambiar</button><button class="btn" data-prop="${h(p.id)}" data-d="me_gusta">Me gusta</button></div></div>`;
+    ${!puede('ordenar', p.negocio) ? '' : `<div class="fila" style="margin-top:8px"><button class="ghost" data-prop="${h(p.id)}" data-d="no">No</button><button class="ghost" data-prop="${h(p.id)}" data-d="cambiar">Cambiar</button><button class="btn" data-prop="${h(p.id)}" data-d="me_gusta">Me gusta</button></div>`}</div>`;
 }
 
 function tarjetaPermiso(a) {
@@ -226,7 +277,9 @@ async function tarjetaResultado(r) {
   return `<div class="card"><div class="tit">${h(r.titulo)}</div><div class="muted peq">${h(nombreNegocio(r.negocio))} · ${h(r.tipo)} · ${hace(r.creado)}</div>
     ${r.detalle ? `<div class="peq" style="margin-top:6px;white-space:pre-wrap">${h(r.detalle)}</div>` : ''}
     ${await vistaArchivos(r.archivos)}
-    <div class="fila" style="margin-top:8px"><button class="ghost" data-res="${r.id}" data-d="no">No</button><button class="ghost" data-res="${r.id}" data-d="cambiar">Cambiar</button><button class="btn" data-res="${r.id}" data-d="me_gusta">Me gusta</button></div></div>`;
+    ${puede('aprobar', r.negocio)
+      ? `<div class="fila" style="margin-top:8px"><button class="ghost" data-res="${r.id}" data-d="no">No</button><button class="ghost" data-res="${r.id}" data-d="cambiar">Cambiar</button><button class="btn" data-res="${r.id}" data-d="me_gusta">Me gusta</button></div>`
+      : `<div class="peq muted" style="margin-top:8px">La aprobación es del administrador: ya le llegó a su Bandeja.</div>${puede('ordenar', r.negocio) ? `<div class="fila" style="margin-top:6px"><button class="ghost" data-res="${r.id}" data-d="cambiar">Pedir un cambio</button></div>` : ''}`}</div>`;
 }
 
 function activarDecisiones() {
@@ -279,7 +332,11 @@ async function vOrdenes() {
   // 2.0.9: las órdenes de un mismo tema van juntas, con su título, su color y sus estrellas
   const grupos = new Map();
   (data || []).forEach(o => { const k = o.hilo || o.id; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(o); });
-  const burbuja = o => `<div class="burbuja-yo">${o.origen === 'voz' ? '🎙 ' : ''}${h(o.texto)}<div class="muted peq">${hace(o.creada)}</div></div>
+  // 2.0.13: quién pidió y quién lo vio (lo marca la base al abrir esta pantalla)
+  if (!S.yo.legado && (data || []).length) sb.rpc('marcar_vistas', { p_ids: data.map(o => o.id) }).then(() => {}, () => {});
+  const quien = o => o.origen === 'revisor' ? '🔎 revisor del día' : (o.creado_por && o.creado_por !== S.usuario.id && S.yo.correos[o.creado_por]) ? 'pidió ' + S.yo.correos[o.creado_por] : '';
+  const vistos = o => (o.vista_por || []).filter(u => u !== o.creado_por).length;
+  const burbuja = o => `<div class="burbuja-yo">${o.origen === 'voz' ? '🎙 ' : ''}${h(o.texto)}<div class="muted peq">${hace(o.creada)}${quien(o) ? ' · ' + h(quien(o)) : ''}${vistos(o) ? ` · visto por ${vistos(o)}` : ''}</div></div>
     <div class="burbuja-al">${o.estado === 'lista' || o.estado === 'error' ? `<div class="respuesta">${h(o.respuesta)}</div>`
       : `<span class="muted">${o.estado === 'nueva' ? 'Recibida…' : o.estado === 'en_cola' ? '⏸ En cola: ' + h(o.motivo || '') : o.estado === 'cancelada' ? 'Cancelada' : h(o.paso || 'Alción trabaja…')}</span>
          ${['nueva', 'en_cola'].includes(o.estado) ? `<div class="fila" style="margin-top:8px"><button class="ghost" data-cancelar="${o.id}">Cancelar</button>${o.urgente ? '' : `<button class="btn" data-ahora="${o.id}">Hacer ahora</button>`}</div>` : ''}`}</div>`;
@@ -308,13 +365,18 @@ async function vOrdenes() {
 // ---------- Métricas ----------
 async function vMetricas() {
   const m = $('#vista'); m.innerHTML = '<p class="vacio">Cargando métricas…</p>';
-  const [{ data }, { data: aprob }] = await Promise.all([
+  const verMeta = !S.yo.legado ? S.negocios.some(n => puede('meta', n.id)) : true;
+  const [{ data }, { data: aprob }, mm] = await Promise.all([
     sb.from('metricas').select('*').order('fecha', { ascending: false }).limit(60),
-    sb.from('ordenes').select('id,hilo,titulo,texto,etapa,negocio,creada').gte('etapa', 2).order('creada', { ascending: false }).limit(200)]);
+    sb.from('ordenes').select('id,hilo,titulo,texto,etapa,negocio,creada').gte('etapa', 2).order('creada', { ascending: false }).limit(200),
+    // 2.0.13: el gasto de Meta vive aparte y solo lo leen el administrador y quien tenga el permiso «meta»
+    !S.yo.legado && verMeta ? sb.from('metricas_meta').select('*').order('fecha', { ascending: false }).limit(60) : Promise.resolve({ data: [] })]);
   const ult = {}; (data || []).forEach(r => { if (!ult[r.negocio]) ult[r.negocio] = r; });
+  const metaDe = {}; ((mm && mm.data) || []).forEach(r => { if (!metaDe[r.negocio]) metaDe[r.negocio] = r.datos; });
+  Object.values(ult).forEach(r => { if (!r.datos.meta && metaDe[r.negocio]) r.datos = { ...r.datos, meta: metaDe[r.negocio] }; if (!puede('meta', r.negocio)) r.datos = { ...r.datos, meta: null }; });
   // 2.0.11: lo aprobado que falta programar = temas cuya etapa máxima es ✦✦ (aprobado), por negocio
   const porProgramar = neg => {
-    const g = new Map();
+    const g = new Map();   // (porProgramar)
     (aprob || []).filter(o => o.negocio === neg).forEach(o => { const k = o.hilo || o.id; const x = g.get(k); if (!x || (o.etapa || 0) > x.etapa) g.set(k, { etapa: o.etapa || 0, titulo: o.titulo || (x && x.titulo) || tituloCorto(o.texto) }); else if (!x.titulo && o.titulo) x.titulo = o.titulo; });
     return [...g.values()].filter(x => x.etapa === 2);
   };
@@ -323,13 +385,18 @@ async function vMetricas() {
   const suma = k => todos.reduce((a, x) => a + (Number(x[k]) || 0), 0);
   const gasto = todos.reduce((a, x) => a + ((x.meta || {}).gasto_usd || 0), 0), res = todos.reduce((a, x) => a + ((x.meta || {}).resultados || 0), 0);
   let html = `<h2>${h(nombreNegocio(S.negocio))}</h2>`;
+  { // 2.0.13: nunca un diagnóstico sin avisar que no se pudo verificar
+    const sc = d && d.sin_conexion;
+    if (sc) html += `<div class="card sin-conexion"><b>⚠ ${h(sc.texto)}</b><div class="peq">Lo de abajo puede estar desactualizado: no se pudo comprobar hoy. ${h(sc.detalle || '')}</div></div>`;
+  }
   { // 2.0.11 · Agenda: programado y por programar, cerrada; se abre al tocarla
     const ag = (d && d.agenda) || {}, pp = porProgramar(S.negocio);
     const fecha = f => new Date(f.length > 10 ? f + 'Z' : f + 'T12:00:00Z').toLocaleString('es', { weekday: 'short', day: 'numeric', month: 'short', hour: f.length > 10 ? '2-digit' : undefined, minute: f.length > 10 ? '2-digit' : undefined });
     html += `<details class="card agenda" id="m-agenda"><summary><span class="ag-n"><b>${ag.programadas_7d != null ? ag.programadas_7d : '—'}</b><small>programadas<br>7 días</small></span>
       <span class="ag-n ${pp.length ? 'warn' : ''}"><b>${pp.length}</b><small>aprobadas sin<br>programar</small></span><span class="ag-ver">Ver ▾</span></summary>
       ${ag.falta ? `<p class="peq warn" style="margin:10px 0 0">⚠ ${h(ag.falta)}</p>` : ''}
-      ${pp.length ? `<div class="ag-t">Por programar</div>${pp.map(x => `<div class="ag-i">✦✦ ${h(x.titulo)}</div>`).join('')}` : ''}
+      ${pp.length ? `<div class="ag-t">Por programar</div>${pp.map(x => `<div class="ag-i">✦✦ ${h(x.titulo)}${puede('programar') && !esAdmin() ? ` <button class="ghost peq" data-programar="${h(x.titulo)}">Programar</button>` : ''}</div>`).join('')}` : ''}
+      ${ag.publicadas_7d ? `<div class="ag-t">Publicado en 7 días</div><div class="ag-i">${Object.entries(ag.publicadas_7d).map(([r, n]) => `${h(r)}: <b>${n}</b>`).join(' · ')}${d.nativas ? `<div class="muted peq">Incluye ${d.nativas.total} hechas directo en la red (nativas).</div>` : ''}</div>` : ''}
       <div class="ag-t">Programado${ag.hasta ? ` (hasta ${h(fecha(ag.hasta))})` : ''}</div>
       ${(ag.proximas || []).map(x => `<div class="ag-i"><b>${h(fecha(x.fecha))}</b> · ${h(x.redes.join(', '))}<div class="muted peq">${h(x.texto)}</div></div>`).join('') || '<div class="muted peq">Nada programado en GoHighLevel.</div>'}
       ${ag.programadas_14d != null ? `<div class="muted peq" style="margin-top:6px">${ag.programadas_14d} piezas en 14 días (cada pieza cuenta una vez aunque vaya a varias redes).</div>` : ''}</details>`;
@@ -342,8 +409,9 @@ async function vMetricas() {
       <div class="kpi"><span>Alcance y vistas</span><b>${num(d.alcance)}</b><span>${h(d.periodo || '')}</span></div>
       <div class="kpi"><span>Comentarios</span><b>${num(d.comentarios)}</b><span>${num(d.me_gusta)} me gusta</span></div>
       <div class="kpi"><span>Conversaciones</span><b>${num(d.conversaciones_30d)}</b><span>${d.conversaciones_cambio_pct != null ? (d.conversaciones_cambio_pct > 0 ? '+' : '') + d.conversaciones_cambio_pct + '% vs. mes anterior' : 'últimos 30 días'}</span></div>
-      <div class="kpi"><span>Costo por resultado</span><b>${d.meta && d.meta.costo_por_resultado != null ? 'US$' + d.meta.costo_por_resultado : '—'}</b><span>${d.meta ? h(d.meta.tipo_resultado || '') + ' · ' + num(d.meta.resultados) : 'sin campañas leídas'}</span></div>
-      <div class="kpi"><span>Inversión Meta</span><b>${d.meta ? 'US$' + num(d.meta.gasto_usd) : '—'}</b><span>${d.meta ? h(d.meta.desde) + ' a ' + h(d.meta.hasta) : ''}</span></div></div>`;
+      ${puede('meta') ? `<div class="kpi"><span>Costo por resultado</span><b>${d.meta && d.meta.costo_por_resultado != null ? 'US$' + d.meta.costo_por_resultado : '—'}</b><span>${d.meta ? h(d.meta.tipo_resultado || '') + ' · ' + num(d.meta.resultados) : 'sin campañas leídas'}</span></div>
+      <div class="kpi"><span>Inversión Meta</span><b>${d.meta ? 'US$' + num(d.meta.gasto_usd) : '—'}</b><span>${d.meta ? h(d.meta.desde) + ' a ' + h(d.meta.hasta) : ''}</span></div>` : ''}</div>`;
+    if (d.empuje && (d.empuje.picos || []).length) html += `<div class="card peq">🚀 <b>El algoritmo empujó</b> el ${d.empuje.picos.map(p => `${h(p.dia)} (${num(p.impresiones)} vistas)`).join(', ')}: más del doble del promedio diario (${num(d.empuje.promedio_diario)}).</div>`;
     const redes = Object.entries(d.por_red || {}).filter(([, v]) => v.vistas);
     const max = Math.max(1, ...redes.map(([, v]) => v.vistas));
     if (redes.length) html += '<h2>Vistas por red</h2><div class="card">' + redes.map(([r, v]) => `<div class="barra"><span class="n">${h(r)}</span><span class="b" style="width:${Math.round(v.vistas * 60 / max)}%"></span><span>${num(v.vistas)}</span></div>`).join('') + '</div>';
@@ -353,17 +421,25 @@ async function vMetricas() {
       <details class="peq" style="margin-top:8px"><summary class="muted">Cómo se elige · la mejor de cada red</summary><p class="muted" style="margin:6px 0">${h(mp.criterio)}</p>
         ${(mp.por_red || []).map(x => `<div class="ag-i"><b>${h(x.red)}</b>${x.formato ? ' · ' + h(x.formato) : ''} · ${desglose(x)}<div class="muted">${h(x.texto.slice(0, 90))}</div></div>`).join('')}
         ${(mp.sin_datos || []).length ? `<p class="muted" style="margin:6px 0 0">GoHighLevel no informa interacciones de ${h(mp.sin_datos.join(', '))}: sus comentarios no entran en la comparación.</p>` : ''}</details></div>`;
+    else if (mp && mp.sin_detalle) html += `<h2>Lo mejor de cada formato · 30 días</h2><div class="card peq">${h(mp.texto)}</div>`;
     else if (mp) html += `<h2>Mejor publicación · 30 días</h2><div class="card"><div class="peq">${h(mp.texto)}</div><div class="muted peq">${h(mp.red)} · ${h(mp.fecha)} · ${desglose(mp)}</div></div>`;
     if ((d.sugerencias || []).length) html += `<h2>Optimizaciones sugeridas</h2><div class="card">${d.sugerencias.map(s => `<div style="display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)"><span style="font-size:20px">${{ conectar: '🔗', publicar: '📅', repartir: '⚖️', probar: '🌱', medir: '📊' }[s.tipo] || '💡'}</span><span>${h(s.texto)}</span></div>`).join('')}
       <div class="fila" style="margin-top:10px"><button class="ghost" id="m-sug">Que Alción me ayude con esto</button></div></div>`;
+    if (d.vistas_por_publicacion && !d.vistas_por_publicacion.disponible) html += `<details class="peq card"><summary class="muted">¿Y las vistas de cada publicación?</summary><p class="muted" style="margin:6px 0">${h(d.vistas_por_publicacion.por_que)}</p><p class="muted" style="margin:0">${h(d.vistas_por_publicacion.senal)}</p></details>`;
     html += `<p class="muted peq">Fuentes: ${h((d.fuentes || []).join(' · '))}. Actualizado ${hace(ult[S.negocio].actualizado)}.</p>`;
   }
   html += `<h2>Toda la agencia</h2><div class="kpis">
     <div class="kpi"><span>Seguidores nuevos</span><b>${num(suma('seguidores_nuevos'))}</b><span>${todos.length} negocios</span></div>
     <div class="kpi"><span>Alcance y vistas</span><b>${num(suma('alcance'))}</b><span>últimos 7 días</span></div>
     <div class="kpi"><span>Conversaciones</span><b>${num(suma('conversaciones_30d'))}</b><span>30 días</span></div>
-    <div class="kpi"><span>Costo por resultado</span><b>${res ? 'US$' + (gasto / res).toFixed(2) : '—'}</b><span>US$${num(Math.round(gasto))} invertidos</span></div></div>`;
+    ${verMeta ? `<div class="kpi"><span>Costo por resultado</span><b>${res ? 'US$' + (gasto / res).toFixed(2) : '—'}</b><span>US$${num(Math.round(gasto))} invertidos</span></div>` : ''}</div>`;
   m.innerHTML = html;
+  document.querySelectorAll('[data-programar]').forEach(b => b.onclick = async e => {
+    e.preventDefault();
+    const { error } = await sb.from('ordenes').insert({ negocio: S.negocio, origen: 'texto', creado_por: S.usuario.id, titulo: b.dataset.programar.slice(0, 120),
+      texto: `Programa en GoHighLevel la pieza ya aprobada por el administrador «${b.dataset.programar}», en su fecha de la parrilla o en el próximo hueco bueno. Solo lo aprobado: si no está aprobada, no la programes y avísame.` });
+    toast(error ? error.message : 'Enviado: Alción la programa (lo aprobado por el administrador).');
+  });
   const bs = $('#m-sug');
   if (bs) bs.onclick = async () => {
     const lista = (d.sugerencias || []).map(s => '- ' + s.texto).join('\n');
@@ -379,15 +455,15 @@ async function vBandeja() {
   const [com, ap, hr, hs, ho] = await Promise.all([
     sb.from('comentarios').select('*').eq('negocio', S.negocio).in('estado', ['nuevo', 'aprobada', 'error']).order('publicado', { ascending: false }).limit(40),
     sb.from('aprobaciones').select('*').eq('estado', 'esperando').order('creada', { ascending: false }),
-    sb.from('aprobaciones').select('id,negocio,que_hace,titulo,estado,respondida,quien,nota').neq('estado', 'esperando').order('respondida', { ascending: false }).limit(15),
+    sb.from('aprobaciones').select('*').neq('estado', 'esperando').order('respondida', { ascending: false }).limit(15),
     sb.from('resultados').select('id,negocio,titulo,estado,decidido,creado').order('creado', { ascending: false }).limit(15),
-    sb.from('ordenes').select('id,negocio,texto,titulo,respuesta,estado,terminada,creada').order('creada', { ascending: false }).limit(60)]);
+    sb.from('ordenes').select('id,negocio,texto,titulo,respuesta,estado,terminada,creada,origen').order('creada', { ascending: false }).limit(60)]);
   // 2.0.12 (pedido de Raúl): después de «Sí», saber en qué terminó. El permiso se pidió dentro de la orden que Alción
   // estaba haciendo en ese negocio a esa hora; su estado dice si la tarea se terminó.
   const finDe = a => {
     const t = new Date(a.respondida).getTime();
-    const o = (ho.data || []).filter(o => o.negocio === a.negocio && new Date(o.creada).getTime() <= t && (!o.terminada || new Date(o.terminada).getTime() >= t - 60000))
-      .sort((x, y) => new Date(y.creada) - new Date(x.creada))[0];
+    const o = a.orden ? (ho.data || []).find(x => x.id === a.orden) : (ho.data || []).filter(o => o.negocio === a.negocio && new Date(o.creada).getTime() <= t && (!o.terminada || new Date(o.terminada).getTime() >= t - 60000))
+      .sort((x, y) => new Date(y.creada) - new Date(x.creada))[0];   // (sin `orden`: se deduce por negocio y hora)
     if (!o) return null;
     if (o.estado === 'lista') return `✔ Tarea terminada: ${(o.titulo || o.respuesta || o.texto || '').split('**').join('').slice(0, 110)}`;
     if (o.estado === 'error') return `⚠️ La tarea no se pudo terminar: ${(o.respuesta || '').slice(0, 110)}`;
@@ -397,7 +473,9 @@ async function vBandeja() {
   const hist = [
     ...(hr.data || []).map(a => ({ f: a.respondida, t: `${{ aprobada: '✅ Aprobaste', rechazada: a.nota ? '💬 Respondiste' : '⛔ Rechazaste', vencida: '⌛ Sin respuesta', cancelada: '· Cancelada' }[a.estado] || a.estado}: ${a.que_hace || a.titulo}${a.nota ? ` («${a.nota}»)` : ''}`, n: a.negocio, fin: a.estado === 'aprobada' ? finDe(a) : null })),
     ...(hs.data || []).map(r => ({ f: r.decidido || r.creado, t: `${{ por_aprobar: '🖼️ Para validar', me_gusta: '👍 Te gustó', cambiar: '✏️ Pediste cambios', no: '👎 Descartaste' }[r.estado]}: ${r.titulo}`, n: r.negocio })),
-    ...(ho.data || []).filter(o => ['lista', 'error', 'cancelada'].includes(o.estado)).slice(0, 15).map(o => ({ f: o.terminada || o.creada, t: `${{ lista: '✔️ Orden lista', error: '⚠️ No se pudo', cancelada: '· Cancelaste' }[o.estado]}: ${o.texto.slice(0, 90)}`, n: o.negocio }))]
+    ...(ho.data || []).filter(o => ['lista', 'error', 'cancelada'].includes(o.estado)).slice(0, 15).map(o => ({ f: o.terminada || o.creada,
+      t: o.origen === 'revisor' && o.estado === 'lista' && /^(Revisor del día|Limpieza)/.test(o.respuesta || '') ? `🔎 ${(o.respuesta || '').slice(0, 220)}`
+        : `${{ lista: '✔️ Orden lista', error: '⚠️ No se pudo', cancelada: '· Cancelaste' }[o.estado]}: ${o.texto.slice(0, 90)}`, n: o.negocio }))]
     .filter(x => x.f).sort((a, b) => new Date(b.f) - new Date(a.f)).slice(0, 30);
   const data = com.data;
   m.innerHTML = `<h2>Alción te pide (${(ap.data || []).length})</h2>` + ((ap.data || []).map(tarjetaPermiso).join('') || '<p class="vacio">Nada esperando tu sí.</p>')
@@ -410,7 +488,7 @@ async function vBandeja() {
     + `<h2>Comentarios y mensajes de ${h(nombreNegocio(S.negocio))}</h2>` + ((data || []).map(c => `<div class="card"><div class="tit">${h(c.autor || 'Alguien')} <span class="muted peq">· ${h(c.red || '')} · ${hace(c.publicado)}</span></div>
     <div>${h(c.texto)}</div>${c.enlace ? `<div class="peq"><a href="${h(c.enlace)}" target="_blank" style="color:var(--acc)">Ver publicación</a></div>` : ''}
     ${c.estado === 'aprobada' ? `<div class="muted peq" style="margin-top:6px">Respuesta aprobada: «${h(c.respuesta)}». Se envía desde la laptop.</div>` :
-      `<textarea rows="2" id="r-${h(c.id)}" style="margin-top:8px">${h(c.respuesta_sugerida || '')}</textarea>
+      !puede('aprobar', c.negocio) ? `<div class="muted peq" style="margin-top:6px">Responder es enviar: lo aprueba el administrador.</div>` : `<textarea rows="2" id="r-${h(c.id)}" style="margin-top:8px">${h(c.respuesta_sugerida || '')}</textarea>
       <div class="fila" style="margin-top:6px"><button class="ghost" data-ign="${h(c.id)}">Ignorar</button><button class="btn" data-resp="${h(c.id)}">Aprobar respuesta</button></div>`}</div>`).join('')
     || '<p class="vacio">Todavía no llegan comentarios aquí: la lectura de comentarios de GoHighLevel y Meta es la próxima entrega. Responder siempre pedirá tu aprobación.</p>');
   activarDecisiones();
@@ -427,6 +505,7 @@ async function vBandeja() {
 // ---------- Capturar material (va a la carpeta del cliente en la laptop) ----------
 async function vCapturar() {
   const m = $('#vista');
+  if (!puede('subir')) { m.innerHTML = `<h2>Material para ${h(nombreNegocio(S.negocio))}</h2><div class="card peq muted">Para subir material a este negocio, el administrador debe darte el permiso «Subir material».</div>`; return; }
   m.innerHTML = `<h2>Material para ${h(nombreNegocio(S.negocio))}</h2><div class="card">
     <div class="fila"><button class="btn" id="m-foto">📷 Foto o video</button><button class="ghost" id="m-archivo">Elegir archivo</button></div>
     <div class="fila" style="margin-top:8px"><button class="ghost" id="m-voz">🎙 Nota de voz</button></div>
@@ -523,6 +602,10 @@ function vAjustes() {
       <input type="file" id="m-foto" accept="image/*" multiple hidden><div id="m-fotos" class="m-fotos"></div>
       <div class="fila" style="margin-top:8px"><button class="ghost" id="m-adjuntar">📷 Adjuntar captura</button><button class="btn" id="m-enviar">Enviar al buzón</button></div>
       <div id="m-lista" style="margin-top:10px"><span class="muted peq">Cargando…</span></div></div>
+    ${esAdmin() ? `<h2>Usuarios</h2><div class="card"><p class="peq muted" style="margin-top:0">Invita a tu equipo (por ejemplo, tu Community Manager), elige qué negocios ve y qué puede hacer. Quién pidió, quién vio y quién aprobó queda registrado.</p>
+      ${S.yo.legado ? '<p class="peq warn">Falta activar los usuarios en la nube (migración 2.0.13). Cuando esté, este botón funciona.</p>' : ''}
+      <div class="fila"><button class="btn" id="a-usuarios"${S.yo.legado ? ' disabled' : ''}>Usuarios y permisos</button></div></div>` : ''}
+    ${esAdmin() ? `<h2>Presupuesto de investigación</h2><div class="card" id="a-presupuesto"><span class="muted peq">Cargando…</span></div>` : ''}
     <h2>Recorridos</h2><div class="card"><p class="peq muted" style="margin-top:0">Te muestro la app paso a paso: toca aquí, mira allá.</p>
       <div class="fila"><button class="ghost" id="g-ver">Recorrido completo</button><button class="ghost" id="g-nov">Novedades de esta versión</button></div></div>
     <h2>Cuenta</h2><div class="card"><div class="peq muted">Sesión: ${h(S.usuario.email)}</div>
@@ -567,7 +650,157 @@ function vAjustes() {
     finally { b.disabled = false; b.textContent = 'Enviar al buzón'; }
   };
   listaMejoras();
+  if ($('#a-usuarios')) $('#a-usuarios').onclick = () => mostrar('usuarios');
+  if ($('#a-presupuesto')) pintarPresupuesto();
   $('#a-salir').onclick = async () => { await sb.auth.signOut(); location.reload(); };
+}
+
+// ---------- 2.0.13: presupuesto de investigación por cliente (Tavily 1.000 créditos y Apify USD 5 al mes) ----------
+async function pintarPresupuesto() {
+  const { data } = await sb.from('metricas').select('negocio,datos,fecha').order('fecha', { ascending: false }).limit(30);
+  const ult = {}; (data || []).forEach(r => { if (!ult[r.negocio] && r.datos && r.datos.presupuesto) ult[r.negocio] = r.datos.presupuesto; });
+  const e = $('#a-presupuesto'); if (!e) return;
+  const filas = Object.entries(ult);
+  if (!filas.length) { e.innerHTML = '<span class="muted peq">Todavía sin datos: la laptop los sube con las métricas.</span>'; return; }
+  const p0 = filas[0][1], topes = p0.topes || { tavily: 1000, apify: 5 };
+  const barra = (v, tope, txt) => `<div class="barra"><span class="n">${txt}</span><span class="b" style="width:${Math.min(60, Math.round((v || 0) * 60 / tope))}%;${(v || 0) > tope * .8 ? 'background:var(--warn)' : ''}"></span><span>${txt.startsWith('Apify') ? 'US$' + (v || 0).toFixed(2) : num(v || 0)}</span></div>`;
+  e.innerHTML = `<p class="peq muted" style="margin-top:0">Lo gastado en ${h(p0.mes)}. Topes del mes para toda la agencia: Tavily ${num(topes.tavily)} créditos · Apify US$${topes.apify}.</p>
+    ${barra(p0.total.tavily, topes.tavily, 'Tavily (total)')}${barra(p0.total.apify, topes.apify, 'Apify (total)')}
+    ${filas.map(([neg, p]) => `<div class="ag-t">${h(nombreNegocio(neg))}</div>${barra(p.negocio.tavily, topes.tavily, 'Tavily')}${barra(p.negocio.apify, topes.apify, 'Apify')}`).join('')}
+    <p class="peq muted" style="margin-bottom:0">${h(p0.nota || '')}</p>`;
+}
+
+// ---------- 2.0.13: Ajustes → Usuarios (invitar, ver estado, cambiar permisos, quitar acceso) ----------
+const WEB = 'https://rccarrillo75-bit.github.io/alcion-cge/';
+async function vUsuarios() {
+  const m = $('#vista');
+  if (!esAdmin() || S.yo.legado) { m.innerHTML = '<p class="vacio">Solo el administrador de la cuenta gestiona usuarios.</p>'; return; }
+  m.innerHTML = '<p class="vacio">Cargando usuarios…</p>';
+  const [mi, inv, mn, cu, au] = await Promise.all([
+    sb.from('miembros').select('id,user_id,correo,rol,estado,cuenta,creado').eq('cuenta', S.yo.cuenta).order('creado'),
+    sb.from('invitaciones').select('*').eq('cuenta', S.yo.cuenta).is('usada', null).is('anulada', null).order('creada', { ascending: false }),
+    sb.from('miembro_negocios').select('*'),
+    sb.from('cuentas').select('*').eq('id', S.yo.cuenta).maybeSingle(),
+    sb.from('auditoria').select('*').eq('cuenta', S.yo.cuenta).order('cuando', { ascending: false }).limit(20)]);
+  const cuenta = cu.data || {};
+  const gente = (mi.data || []).filter(x => x.rol !== 'taller');
+  const pend = (inv.data || []).filter(i => new Date(i.vence) > new Date());
+  const permisosDe = id => (mn.data || []).filter(x => x.miembro === id);
+  const usados = gente.filter(g => g.estado === 'activo').length + pend.length;
+  const etiquetas = ps => ps.map(p => (PERMISOS.find(x => x[0] === p) || [p, p])[1]).join(' · ') || 'solo ver';
+  m.innerHTML = `<h2>Usuarios de ${h(cuenta.nombre || 'tu cuenta')}</h2>
+    <div class="card peq"><b>${usados} de ${cuenta.asientos || '—'} asientos</b> · plan ${h(cuenta.plan || '—')} · cuenta ${h(cuenta.estado || '—')}</div>
+    <div class="fila" style="margin:4px 0 10px"><button class="btn" id="u-invitar">＋ Invitar a alguien</button></div>
+    ${gente.map(g => `<div class="card"><div class="tit">${h(g.correo)}${g.user_id === S.usuario.id ? ' <span class="muted peq">(tú)</span>' : ''}</div>
+      <div class="peq"><span class="chip ${g.estado === 'activo' ? 'ok' : 'warn'}">${h(NOMBRE_ROL[g.rol] || g.rol)}${g.estado !== 'activo' ? ' · sin acceso' : ''}</span></div>
+      ${g.rol === 'colaborador' ? permisosDe(g.id).map(x => `<div class="peq" style="margin-top:6px"><b>${h(nombreNegocio(x.negocio))}</b>: <span class="muted">${h(etiquetas(x.permisos))}</span></div>`).join('') || '<div class="peq muted">Sin negocios asignados.</div>' : ''}
+      ${['fundador', 'taller'].includes(g.rol) || g.user_id === S.usuario.id ? '' : `<div class="fila" style="margin-top:8px">${g.estado === 'activo'
+        ? `<button class="ghost" data-u-quitar="${g.id}">Quitar acceso</button><button class="ghost" data-u-editar="${g.id}">Cambiar permisos</button>`
+        : `<button class="ghost" data-u-devolver="${g.id}">Devolver acceso</button>`}</div>`}</div>`).join('')}
+    ${pend.length ? `<h2>Invitaciones pendientes</h2>${pend.map(i => `<div class="card"><div class="tit">${h(i.correo)}</div>
+      <div class="peq muted">${h(NOMBRE_ROL[i.rol])} · vence ${new Date(i.vence).toLocaleDateString('es', { day: 'numeric', month: 'short' })}${i.rol === 'colaborador' ? ' · ' + h(i.negocios.map(nombreNegocio).join(', ')) : ''}</div>
+      <div class="peq" style="margin-top:6px">Código: <b style="letter-spacing:.15em">${h(i.codigo)}</b></div>
+      <div class="fila" style="margin-top:8px"><button class="ghost" data-i-anular="${i.id}">Anular</button><button class="btn" data-i-compartir="${i.id}">Enviar de nuevo</button></div></div>`).join('')}` : ''}
+    <h2>Quién hizo qué</h2><div class="card">${(au.data || []).map(a => `<div class="peq" style="padding:5px 0;border-bottom:1px solid var(--line)">${h(a.quien_correo || 'la laptop')} ${h(a.que)}${a.sobre ? ' · ' + h(a.sobre.includes('@') ? a.sobre : nombreNegocio(a.sobre)) : ''}${a.detalle && a.detalle.titulo ? ` «${h(a.detalle.titulo.slice(0, 70))}»` : ''}<div class="muted">${hace(a.cuando)}</div></div>`).join('') || '<span class="muted peq">Sin movimientos todavía.</span>'}</div>
+    <div class="fila" style="margin-top:12px"><button class="ghost" id="u-volver">← Ajustes</button></div>`;
+  $('#u-volver').onclick = () => mostrar('ajustes');
+  $('#u-invitar').onclick = () => formularioUsuario(cuenta);
+  document.querySelectorAll('[data-u-editar]').forEach(b => b.onclick = () => {
+    const g = gente.find(x => x.id === b.dataset.uEditar); const ps = permisosDe(g.id);
+    formularioUsuario(cuenta, { miembro: g.id, correo: g.correo, rol: g.rol, negocios: ps.map(x => x.negocio), permisos: (ps[0] || {}).permisos || [] });
+  });
+  document.querySelectorAll('[data-u-quitar]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Quitarle el acceso? Deja de ver todo al instante. Lo que hizo queda en el historial.')) return;
+    const { error } = await sb.rpc('quitar_acceso', { p_miembro: b.dataset.uQuitar }); toast(error ? error.message : 'Acceso quitado.'); vUsuarios();
+  });
+  document.querySelectorAll('[data-u-devolver]').forEach(b => b.onclick = async () => {
+    const { error } = await sb.rpc('devolver_acceso', { p_miembro: b.dataset.uDevolver });
+    toast(error ? error.message : 'Acceso devuelto. Revisa sus negocios y permisos con «Cambiar permisos».'); vUsuarios();
+  });
+  document.querySelectorAll('[data-i-anular]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Anular la invitación? El código deja de servir.')) return;
+    const { error } = await sb.rpc('anular_invitacion', { p_id: b.dataset.iAnular }); toast(error ? error.message : 'Invitación anulada.'); vUsuarios();
+  });
+  document.querySelectorAll('[data-i-compartir]').forEach(b => b.onclick = () => {
+    const i = pend.find(x => x.id === b.dataset.iCompartir); compartirInvitacion(cuenta, i.correo, i.codigo, i.rol);
+  });
+}
+
+function formularioUsuario(cuenta, editar) {
+  const d = $('#d-alta'), A = editar ? { ...editar } : { rol: 'colaborador', negocios: S.negocio ? [S.negocio] : [], permisos: ['ordenar', 'subir'] };
+  const roles = [['colaborador', 'Colaborador', 'Ve solo los negocios que elijas; su trabajo te llega para aprobar.'],
+    ['admin', 'Administrador', 'Lo mismo que tú en esta cuenta: crea usuarios y negocios, aprueba publicar, gastar y enviar.']]
+    .concat(S.yo.rol === 'fundador' && !editar ? [['fundador', 'Fundador', 'Ve todas las cuentas de la plataforma. Máximo 3.']] : []);
+  const pintar = () => {
+    d.innerHTML = `<h2>${editar ? 'Permisos de ' + h(A.correo) : 'Invitar a alguien'}</h2>
+      ${editar ? '' : `<label>Correo</label><input id="u-correo" type="email" value="${h(A.correo || '')}" placeholder="correo@ejemplo.com">`}
+      <label>Rol</label><div class="lista-clientes">${roles.map(([k, t, x]) => `<button class="ghost${A.rol === k ? ' on' : ''}" data-rol="${k}" style="text-align:left"><b>${t}</b><div class="peq muted">${x}</div></button>`).join('')}</div>
+      ${A.rol === 'colaborador' ? `<label>Negocios que ve</label><div class="chips">${S.negocios.map(n => `<button class="ghost${A.negocios.includes(n.id) ? ' on' : ''}" data-neg="${h(n.id)}">${h(n.nombre)}</button>`).join('')}</div>
+        <label>Qué puede hacer</label>${PERMISOS.map(([k, t, x]) => `<label class="permiso-op"><input type="checkbox" data-perm="${k}"${A.permisos.includes(k) ? ' checked' : ''}> <span><b>${t}</b><br><span class="peq muted">${x}</span></span></label>`).join('')}
+        <p class="peq muted">Sin marcar nada, solo mira. Nunca puede cambiar la estrategia de crecimiento (competencia, métricas internas, cliente ideal, identidad).</p>` : ''}
+      <div class="fila" style="margin-top:14px"><button class="ghost" id="u-cancelar">Cancelar</button><button class="btn" id="u-ok">${editar ? 'Guardar' : 'Crear invitación'}</button></div>`;
+    d.querySelectorAll('[data-rol]').forEach(b => b.onclick = () => { leer(); A.rol = b.dataset.rol; pintar(); });
+    d.querySelectorAll('[data-neg]').forEach(b => b.onclick = () => { const n = b.dataset.neg; A.negocios = A.negocios.includes(n) ? A.negocios.filter(x => x !== n) : A.negocios.concat(n); b.classList.toggle('on'); });
+    d.querySelectorAll('[data-perm]').forEach(c => c.onchange = () => { A.permisos = [...d.querySelectorAll('[data-perm]:checked')].map(x => x.dataset.perm); });
+    $('#u-cancelar').onclick = () => d.close();
+    $('#u-ok').onclick = async () => {
+      leer();
+      if (!editar && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(A.correo || '')) return toast('Escribe un correo válido.');
+      if (A.rol === 'colaborador' && !A.negocios.length) return toast('Elige al menos un negocio.');
+      const b = $('#u-ok'); b.disabled = true;
+      if (editar) {
+        const { error } = await sb.rpc('cambiar_acceso', { p_miembro: A.miembro, p_rol: A.rol, p_negocios: A.rol === 'colaborador' ? A.negocios : [], p_permisos: A.rol === 'colaborador' ? A.permisos : [] });
+        b.disabled = false; if (error) return toast(error.message);
+        d.close(); toast('Permisos guardados. Se aplican al instante.'); return vUsuarios();
+      }
+      const { data, error } = await sb.rpc('invitar', { p_correo: A.correo, p_cuenta: S.yo.cuenta, p_rol: A.rol,
+        p_negocios: A.rol === 'colaborador' ? A.negocios : [], p_permisos: A.rol === 'colaborador' ? A.permisos : [] });
+      b.disabled = false; if (error) return toast(error.message);
+      d.close(); vUsuarios();
+      if (data.ya_tenia_usuario) toast(`${A.correo} ya tenía acceso a Alción: quedó agregado a tu cuenta.`);
+      else compartirInvitacion(cuenta, A.correo, data.codigo, A.rol);
+    };
+  };
+  const leer = () => { const c = $('#u-correo'); if (c) A.correo = c.value.trim().toLowerCase(); };
+  pintar(); if (!d.open) d.showModal();
+}
+
+async function compartirInvitacion(cuenta, correo, codigo, rol) {
+  const texto = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n`
+    + `1) Abre ${WEB} (en iPhone o computadora; en Android te paso la app).\n2) Toca «Tengo invitación».\n`
+    + `3) Escribe tu correo ${correo}, este código: ${codigo} y una contraseña nueva.\nEl código vence en 7 días.`;
+  const d = $('#d-alta');
+  d.innerHTML = `<h2>Invitación lista</h2><p class="peq">Envíale este mensaje a <b>${h(correo)}</b> por WhatsApp o correo. Sin el código no puede entrar.</p>
+    <div class="card peq" style="white-space:pre-wrap">${h(texto)}</div>
+    <div class="fila" style="margin-top:12px"><button class="ghost" id="ci-copiar">Copiar</button><button class="ghost" id="ci-wa">WhatsApp</button><button class="btn" id="ci-compartir">Compartir</button></div>
+    <div class="fila" style="margin-top:8px"><button class="ghost" id="ci-cerrar">Cerrar</button></div>`;
+  $('#ci-copiar').onclick = async () => { try { await navigator.clipboard.writeText(texto); toast('Copiado.'); } catch (e) { toast('No se pudo copiar: mantén presionado el texto.'); } };
+  $('#ci-wa').onclick = () => { const u = 'https://wa.me/?text=' + encodeURIComponent(texto); if (P.Browser) P.Browser.open({ url: u }); else window.open(u, '_blank'); };
+  $('#ci-compartir').onclick = async () => {
+    try { if (P.Share) await P.Share.share({ title: 'Invitación a Alción', text: texto }); else if (navigator.share) await navigator.share({ title: 'Invitación a Alción', text: texto }); else { await navigator.clipboard.writeText(texto); toast('Copiado: pégalo donde quieras.'); } } catch (e) { }
+  };
+  $('#ci-cerrar').onclick = () => d.close();
+  if (!d.open) d.showModal();
+}
+
+// ---------- 2.0.13: pestaña Plataforma (solo fundadores): cuentas, asientos y todas las correcciones ----------
+async function vPlataforma() {
+  const m = $('#vista');
+  if (S.yo.rol !== 'fundador') { m.innerHTML = '<p class="vacio">Solo para fundadores.</p>'; return; }
+  m.innerHTML = '<p class="vacio">Cargando la plataforma…</p>';
+  const [pl, me] = await Promise.all([sb.rpc('plataforma'), sb.from('mejoras').select('*').order('creada', { ascending: false }).limit(60)]);
+  if (pl.error) { m.innerHTML = `<p class="vacio">No se pudo leer: ${h(pl.error.message)}</p>`; return; }
+  const cuentas = pl.data.cuentas || [], nombre = id => (cuentas.find(c => c.id === id) || {}).nombre || '—';
+  const abiertas = (me.data || []).filter(x => !['hecha', 'descartada'].includes(x.estado)), hechas = (me.data || []).filter(x => ['hecha', 'descartada'].includes(x.estado));
+  const fila = x => `<div class="mejora"><span class="chip ${x.estado === 'hecha' ? 'ok' : ''}">${h(ESTADO_MEJORA[x.estado] || x.estado)}${x.version ? ' · ' + h(x.version) : ''}</span>
+    <span class="peq muted"> ${h(nombre(x.cuenta))} · ${h(S.yo.correos[x.autor] || x.origen)} · ${hace(x.creada)}</span><div>${h(x.texto.slice(0, 220))}</div></div>`;
+  m.innerHTML = `<h2>Plataforma</h2><p class="peq muted">Fundadores: ${h((pl.data.fundadores || []).join(', '))} (máximo 3).</p>
+    ${cuentas.map(c => `<div class="card"><div class="tit">${h(c.nombre)} <span class="chip ${c.estado === 'activa' ? 'ok' : 'warn'}">${h(c.estado)}</span></div>
+      <div class="peq muted">${h(c.tipo)} · plan ${h(c.plan)} · ${c.miembros + c.invitaciones} de ${c.asientos} asientos (${c.invitaciones} invitaciones) · ${c.negocios} negocios</div>
+      <div class="peq">${c.correcciones_abiertas} correcciones abiertas</div></div>`).join('')}
+    <h2>Correcciones de todas las cuentas</h2><div class="card">${abiertas.map(fila).join('') || '<span class="muted peq">Nada pendiente.</span>'}
+      ${hechas.length ? `<details class="plegado"><summary>Hechas (${hechas.length})</summary>${hechas.map(fila).join('')}</details>` : ''}</div>
+    <p class="peq muted">Pagos y suscripciones irán en una web aparte; la estructura (plan, asientos, estado) ya está lista.</p>`;
 }
 
 const ESTADO_MEJORA = { nueva: 'Enviada', recibida: 'Recibida',en_construccion: 'En construcción', hecha: 'Hecha', descartada: 'No se hará' };
@@ -575,7 +808,7 @@ async function listaMejoras() {
   const { data } = await sb.from('mejoras').select('*').order('creada', { ascending: false }).limit(20);
   const e = $('#m-lista'); if (!e) return;
   const tarjeta = m => `<div class="mejora"><span class="chip ${m.estado === 'hecha' ? 'ok' : m.estado === 'descartada' ? 'warn' : ''}">${h(ESTADO_MEJORA[m.estado] || m.estado)}${m.version ? ' · ' + h(m.version) : ''}</span>
-    <span class="peq muted"> ${h({ telefono: 'Pedida por ti (fundador) desde el teléfono', computadora: 'Pedida por ti (fundador) desde la computadora', alcion: 'Pedida por ti a Alción en el chat de un cliente' }[m.origen] || '')} · ${hace(m.creada)}</span>
+    <span class="peq muted"> ${h((m.autor && m.autor !== S.usuario.id ? 'Pedida por ' + (S.yo.correos[m.autor] || 'alguien de tu cuenta') : `Pedida por ti (${(NOMBRE_ROL[S.yo.rol] || '').toLowerCase()})`) + ({ telefono: ' desde el teléfono', computadora: ' desde la computadora', alcion: ' a Alción en el chat de un cliente' }[m.origen] || ''))} · ${hace(m.creada)}</span>
     <div>${h(m.texto.slice(0, 220))}${(m.capturas || []).length ? ` <span class="peq muted">· 📷 ${m.capturas.length}</span>` : ''}</div>${m.respuesta ? `<div class="peq muted">${h(m.respuesta)}</div>` : ''}</div>`;
   // 2.0.8: a la vista solo lo que está en camino; lo hecho o descartado queda plegado
   const cerrada = m => ['hecha', 'descartada'].includes(m.estado);

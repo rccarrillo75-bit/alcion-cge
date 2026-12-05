@@ -151,3 +151,10 @@ details.agenda>summary::-webkit-details-marker{display:none}
 .ag-t{margin:12px 0 4px;font-weight:700;font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 .ag-i{padding:7px 0;border-bottom:1px solid var(--line)}
 .listos details.hilo{opacity:.72}.listos details.hilo>summary small{display:none}
+
+/* 2.0.13 · usuarios, roles y aviso sin conexión */
+.sin-conexion{border:2px solid var(--warn);background:rgba(242,196,109,.12);font-size:16px}
+.sin-conexion b{display:block;font-size:19px;color:var(--warn);margin-bottom:4px}
+.permiso-op{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line);font-size:15px}
+.permiso-op input{width:22px;height:22px;margin-top:2px;flex:none}
+.lista-clientes button div{font-weight:400}

@@ -2,7 +2,7 @@
 // «Bienvenida»: recorrido completo la primera vez que alguien abre la app.
 // «Novedades»: al llegar una versión con cosas nuevas, 2 a 5 pasos de «toca aquí, mira allá».
 // REGLA DEL CONSTRUCTOR: cada versión con algo visible nuevo agrega aquí sus pasos (GUIA.novedades['x.y.z']).
-const GUIA_VERSION = '2.0.12';
+const GUIA_VERSION = '2.0.13';
 const GUIA = {
   bienvenida: [
     { titulo: 'Te doy la bienvenida', texto: 'Esta app es tu <b>control remoto</b>. Alción, tu directora de crecimiento, trabaja en la laptop: investiga, crea y programa el contenido de tus negocios. Te muestro todo en un minuto.' },
@@ -45,6 +45,13 @@ const GUIA = {
       { v: 'ordenes', sel: '#o-lista', titulo: 'Paso 1 · Arriba lo pendiente, abajo lo listo', texto: 'Lo que espera algo queda arriba. Lo que cerró el circuito (✦✦✦ programado, o la consulta o corrección hecha) baja a «✔ Listo», solo con su nombre.' },
       { v: 'bandeja', sel: '#vista', titulo: 'Paso 2 · ¿En qué terminó lo que aprobaste?', texto: 'En el historial, debajo de cada «Aprobaste» ves si la tarea se terminó, si sigue o si no se pudo.' },
       { v: 'metricas', sel: '#vista', titulo: 'Paso 3 · Lo mejor de cada formato', texto: 'Mejor reel, mejor carrusel, mejor imagen…: cada pieza se compara solo con las de su tipo.' },
+    ],
+    '2.0.13': [
+      { v: 'inicio', sel: '#b-ajustes', titulo: 'Paso 1 · Usuarios', texto: 'En Ajustes ⚙ → «Usuarios y permisos» invitas a tu equipo: eliges el rol, los negocios que ve y qué puede hacer. Te doy un código para enviarle por WhatsApp.' },
+      { v: 'ordenes', sel: '#o-lista', titulo: 'Paso 2 · Quién pidió, quién vio', texto: 'Cada orden dice quién la pidió y cuántos la vieron. Lo que aprueba o rechaza cada uno queda en «Quién hizo qué».' },
+      { v: 'metricas', sel: '#vista', titulo: 'Paso 3 · Publicaciones nativas y empuje', texto: 'Ahora cuentan también las publicaciones hechas directo en Facebook e Instagram, y ves qué día el algoritmo empujó. Si GoHighLevel no responde, arriba lo dice en grande.' },
+      { v: 'bandeja', sel: '#vista', titulo: 'Paso 4 · Revisor del día', texto: 'Cada noche (21:00) un revisor comprueba que lo «listo» esté de verdad: si no, lo reabre y te deja una línea 🔎 aquí. También limpia versiones viejas de lo ya publicado.' },
+      { v: 'ajustes', sel: '#a-presupuesto', titulo: 'Paso 5 · Presupuesto de investigación', texto: 'Cuánto lleva gastado cada cliente este mes en Tavily y Apify, frente al tope del plan.' },
     ],
   },
 };

@@ -27,7 +27,17 @@
     <button class="btn">Entrar</button>
     <p id="e-entrar" class="bad"></p>
   </form>
-  <p class="muted pie">La contraseña está en la laptop: CGE → Ajustes ⚙ → Teléfono.</p>
+  <button type="button" class="ghost" id="b-invitacion" style="width:100%;max-width:340px;margin-top:4px">Tengo invitación</button>
+  <form id="f-invitacion" hidden>
+    <p class="muted peq" style="margin:4px 0 8px">Escribe el correo y el código que te enviaron, y elige tu contraseña.</p>
+    <input id="i-correo" type="email" autocomplete="username" placeholder="Tu correo (el de la invitación)" required>
+    <input id="i-codigo" autocomplete="one-time-code" placeholder="Código de invitación (8 letras)" required maxlength="12" style="text-transform:uppercase;letter-spacing:.15em">
+    <input id="i-clave" type="password" autocomplete="new-password" placeholder="Contraseña nueva (mínimo 10)" required minlength="10">
+    <input id="i-clave2" type="password" autocomplete="new-password" placeholder="Repite la contraseña" required minlength="10">
+    <button class="btn">Crear mi acceso</button>
+    <p id="e-invitacion" class="bad"></p>
+  </form>
+  <p class="muted pie">¿Eres el dueño? La contraseña está en la laptop: CGE → Ajustes ⚙ → Teléfono. ¿Te invitaron? Toca «Tengo invitación».</p>
 </div>
 
 <div id="app" hidden>
@@ -44,6 +54,7 @@
     <button data-v="metricas"><i>▤</i>Métricas</button>
     <button data-v="bandeja"><i>✉</i>Bandeja</button>
     <button data-v="capturar"><i>＋</i>Material</button>
+    <button data-v="plataforma" id="nav-plataforma" hidden><i>✧</i>Plataforma</button>
   </nav>
 </div>
 
