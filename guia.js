@@ -2,7 +2,7 @@
 // «Bienvenida»: recorrido completo la primera vez que alguien abre la app.
 // «Novedades»: al llegar una versión con cosas nuevas, 2 a 5 pasos de «toca aquí, mira allá».
 // REGLA DEL CONSTRUCTOR: cada versión con algo visible nuevo agrega aquí sus pasos (GUIA.novedades['x.y.z']).
-const GUIA_VERSION = '2.0.11';
+const GUIA_VERSION = '2.0.12';
 const GUIA = {
   bienvenida: [
     { titulo: 'Te doy la bienvenida', texto: 'Esta app es tu <b>control remoto</b>. Alción, tu directora de crecimiento, trabaja en la laptop: investiga, crea y programa el contenido de tus negocios. Te muestro todo en un minuto.' },
@@ -40,6 +40,11 @@ const GUIA = {
       { v: 'metricas', sel: '#m-agenda', titulo: 'Paso 2 · Programado y por programar', texto: 'En Métricas, arriba: cuántas piezas hay programadas en 7 días y cuántas aprobaste y falta programar. Tócalo para ver la lista y fechas.' },
       { v: 'ordenes', sel: 'details.hilo', titulo: 'Paso 3 · Temas como chats', texto: 'Cada pedido queda cerrado con su título, sus estrellas y en qué va. Tócalo para abrir la conversación.' },
       { v: 'metricas', sel: '#m-agenda', titulo: 'Paso 4 · Mejor publicación más justa', texto: 'Abajo, la mejor de 30 días ahora cuenta comentarios y compartidos (valen 3) y me gusta (1), con la mejor de cada red y por qué.' },
+    ],
+    '2.0.12': [
+      { v: 'ordenes', sel: '#o-lista', titulo: 'Paso 1 · Arriba lo pendiente, abajo lo listo', texto: 'Lo que espera algo queda arriba. Lo que cerró el circuito (✦✦✦ programado, o la consulta o corrección hecha) baja a «✔ Listo», solo con su nombre.' },
+      { v: 'bandeja', sel: '#vista', titulo: 'Paso 2 · ¿En qué terminó lo que aprobaste?', texto: 'En el historial, debajo de cada «Aprobaste» ves si la tarea se terminó, si sigue o si no se pudo.' },
+      { v: 'metricas', sel: '#vista', titulo: 'Paso 3 · Lo mejor de cada formato', texto: 'Mejor reel, mejor carrusel, mejor imagen…: cada pieza se compara solo con las de su tipo.' },
     ],
   },
 };

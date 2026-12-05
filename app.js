@@ -284,7 +284,13 @@ async function vOrdenes() {
       : `<span class="muted">${o.estado === 'nueva' ? 'Recibida…' : o.estado === 'en_cola' ? '⏸ En cola: ' + h(o.motivo || '') : o.estado === 'cancelada' ? 'Cancelada' : h(o.paso || 'Alción trabaja…')}</span>
          ${['nueva', 'en_cola'].includes(o.estado) ? `<div class="fila" style="margin-top:8px"><button class="ghost" data-cancelar="${o.id}">Cancelar</button>${o.urgente ? '' : `<button class="btn" data-ahora="${o.id}">Hacer ahora</button>`}</div>` : ''}`}</div>`;
   // 2.0.11: cada tema cerrado como un chat (título, estrellas, en qué va); al tocarlo se despliega la conversación
-  $('#o-lista').innerHTML = `<p class="muted peq" style="margin:4px 2px 8px">✦ entendido · ✦✦ hecho y aprobado · ✦✦✦ programado</p>` + ([...grupos.entries()].map(([k, os], i) => {
+  // 2.0.12 (pedido de Raúl): arriba lo que falta; abajo, en «Listo», lo que cerró el circuito (✦✦✦: programado, o
+  // la consulta o corrección ya hecha). Un tema listo vuelve arriba si se le escribe algo nuevo.
+  const etapaDe = os => Math.max(...os.map(o => Math.max(o.etapa || 0, o.estado === 'lista' ? 1 : 0)));
+  const vivoDe = os => ['nueva', 'en_cola', 'en_curso'].includes(os[0].estado);
+  const entradas = [...grupos.entries()];
+  const listos = entradas.filter(([, os]) => etapaDe(os) >= 3 && !vivoDe(os)), abiertos = entradas.filter(e => !listos.includes(e));
+  const pintar = lista => lista.map(([k, os], i) => {
     const raiz = os.find(o => o.id === k) || os[os.length - 1];
     const titulo = raiz.titulo || os.find(o => o.titulo)?.titulo || tituloCorto(raiz.texto);
     const etapa = Math.max(...os.map(o => Math.max(o.etapa || 0, o.estado === 'lista' ? 1 : 0)));
@@ -292,7 +298,10 @@ async function vOrdenes() {
     const enQue = vivo ? (ult.estado === 'en_curso' ? 'Alción trabaja' : 'En cola') : ['Recibida', 'Entendida', 'Aprobada · falta programar', 'Programada'][etapa];
     return `<details class="hilo" style="--c:${colorHilo(k)}" ${vivo ? 'open' : ''}><summary class="hilo-tit">${estrellas(etapa)}<span>${h(titulo)}</span><small class="muted">${h(enQue)} · ${hace(ult.creada)}${os.length > 1 ? ` · ${os.length} mensajes` : ''}</small></summary>
       ${os.slice().reverse().map(burbuja).join('')}</details>`;
-  }).join('') || '<p class="vacio">Todavía no hay órdenes para este negocio.</p>');
+  }).join('');
+  $('#o-lista').innerHTML = `<p class="muted peq" style="margin:4px 2px 8px">✦ entendido · ✦✦ hecho y aprobado · ✦✦✦ programado o terminado</p>`
+    + (abiertos.length ? pintar(abiertos) : (entradas.length ? '<p class="vacio">Nada pendiente: todo está listo.</p>' : '<p class="vacio">Todavía no hay órdenes para este negocio.</p>'))
+    + (listos.length ? `<h2 style="margin-top:22px">✔ Listo (${listos.length})</h2><div class="listos">${pintar(listos)}</div>` : '');
   activarDecisiones();
 }
 
@@ -340,10 +349,11 @@ async function vMetricas() {
     if (redes.length) html += '<h2>Vistas por red</h2><div class="card">' + redes.map(([r, v]) => `<div class="barra"><span class="n">${h(r)}</span><span class="b" style="width:${Math.round(v.vistas * 60 / max)}%"></span><span>${num(v.vistas)}</span></div>`).join('') + '</div>';
     const mp = d.mejor_publicacion;
     const desglose = x => x.puntaje != null ? `💬 ${num(x.comentarios)} · ♥ ${num(x.me_gusta)} · ↗ ${num(x.compartidos)}` : `${num(x.interacciones)} interacciones`;
-    if (mp) html += `<h2>Mejor publicación · 30 días</h2><div class="card"><div class="peq">${h(mp.texto)}</div><div class="muted peq">${h(mp.red)} · ${h(mp.fecha)} · ${desglose(mp)}</div>
-      ${mp.criterio ? `<details class="peq" style="margin-top:8px"><summary class="muted">Cómo se elige · la mejor de cada red</summary><p class="muted" style="margin:6px 0">${h(mp.criterio)} Comparadas: ${num(mp.comparadas)}.</p>
-        ${(mp.por_red || []).map(x => `<div class="ag-i"><b>${h(x.red)}</b> · ${desglose(x)}<div class="muted">${h(x.texto.slice(0, 90))}</div></div>`).join('')}
-        ${(mp.sin_datos || []).length ? `<p class="muted" style="margin:6px 0 0">GoHighLevel no informa interacciones de ${h(mp.sin_datos.join(', '))}: sus comentarios no entran en la comparación.</p>` : ''}</details>` : ''}</div>`;
+    if (mp && (mp.por_formato || []).length) html += `<h2>Lo mejor de cada formato · 30 días</h2><div class="card">${mp.por_formato.map(x => `<div class="ag-i"><b>Mejor ${h(x.formato.toLowerCase())}</b> · ${h(x.red)} · ${h(x.fecha)}<div class="peq">${h(x.texto.slice(0, 110))}</div><div class="muted peq">${desglose(x)} · entre ${num(x.comparadas)} de su tipo</div></div>`).join('')}
+      <details class="peq" style="margin-top:8px"><summary class="muted">Cómo se elige · la mejor de cada red</summary><p class="muted" style="margin:6px 0">${h(mp.criterio)}</p>
+        ${(mp.por_red || []).map(x => `<div class="ag-i"><b>${h(x.red)}</b>${x.formato ? ' · ' + h(x.formato) : ''} · ${desglose(x)}<div class="muted">${h(x.texto.slice(0, 90))}</div></div>`).join('')}
+        ${(mp.sin_datos || []).length ? `<p class="muted" style="margin:6px 0 0">GoHighLevel no informa interacciones de ${h(mp.sin_datos.join(', '))}: sus comentarios no entran en la comparación.</p>` : ''}</details></div>`;
+    else if (mp) html += `<h2>Mejor publicación · 30 días</h2><div class="card"><div class="peq">${h(mp.texto)}</div><div class="muted peq">${h(mp.red)} · ${h(mp.fecha)} · ${desglose(mp)}</div></div>`;
     if ((d.sugerencias || []).length) html += `<h2>Optimizaciones sugeridas</h2><div class="card">${d.sugerencias.map(s => `<div style="display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)"><span style="font-size:20px">${{ conectar: '🔗', publicar: '📅', repartir: '⚖️', probar: '🌱', medir: '📊' }[s.tipo] || '💡'}</span><span>${h(s.texto)}</span></div>`).join('')}
       <div class="fila" style="margin-top:10px"><button class="ghost" id="m-sug">Que Alción me ayude con esto</button></div></div>`;
     html += `<p class="muted peq">Fuentes: ${h((d.fuentes || []).join(' · '))}. Actualizado ${hace(ult[S.negocio].actualizado)}.</p>`;
@@ -371,16 +381,28 @@ async function vBandeja() {
     sb.from('aprobaciones').select('*').eq('estado', 'esperando').order('creada', { ascending: false }),
     sb.from('aprobaciones').select('id,negocio,que_hace,titulo,estado,respondida,quien,nota').neq('estado', 'esperando').order('respondida', { ascending: false }).limit(15),
     sb.from('resultados').select('id,negocio,titulo,estado,decidido,creado').order('creado', { ascending: false }).limit(15),
-    sb.from('ordenes').select('id,negocio,texto,estado,terminada,creada').in('estado', ['lista', 'error', 'cancelada']).order('creada', { ascending: false }).limit(15)]);
+    sb.from('ordenes').select('id,negocio,texto,titulo,respuesta,estado,terminada,creada').order('creada', { ascending: false }).limit(60)]);
+  // 2.0.12 (pedido de Raúl): después de «Sí», saber en qué terminó. El permiso se pidió dentro de la orden que Alción
+  // estaba haciendo en ese negocio a esa hora; su estado dice si la tarea se terminó.
+  const finDe = a => {
+    const t = new Date(a.respondida).getTime();
+    const o = (ho.data || []).filter(o => o.negocio === a.negocio && new Date(o.creada).getTime() <= t && (!o.terminada || new Date(o.terminada).getTime() >= t - 60000))
+      .sort((x, y) => new Date(y.creada) - new Date(x.creada))[0];
+    if (!o) return null;
+    if (o.estado === 'lista') return `✔ Tarea terminada: ${(o.titulo || o.respuesta || o.texto || '').split('**').join('').slice(0, 110)}`;
+    if (o.estado === 'error') return `⚠️ La tarea no se pudo terminar: ${(o.respuesta || '').slice(0, 110)}`;
+    if (o.estado === 'cancelada') return '· La tarea se canceló';
+    return '⏳ Alción sigue con la tarea…';
+  };
   const hist = [
-    ...(hr.data || []).map(a => ({ f: a.respondida, t: `${{ aprobada: '✅ Aprobaste', rechazada: a.nota ? '💬 Respondiste' : '⛔ Rechazaste', vencida: '⌛ Sin respuesta', cancelada: '· Cancelada' }[a.estado] || a.estado}: ${a.que_hace || a.titulo}${a.nota ? ` («${a.nota}»)` : ''}`, n: a.negocio })),
+    ...(hr.data || []).map(a => ({ f: a.respondida, t: `${{ aprobada: '✅ Aprobaste', rechazada: a.nota ? '💬 Respondiste' : '⛔ Rechazaste', vencida: '⌛ Sin respuesta', cancelada: '· Cancelada' }[a.estado] || a.estado}: ${a.que_hace || a.titulo}${a.nota ? ` («${a.nota}»)` : ''}`, n: a.negocio, fin: a.estado === 'aprobada' ? finDe(a) : null })),
     ...(hs.data || []).map(r => ({ f: r.decidido || r.creado, t: `${{ por_aprobar: '🖼️ Para validar', me_gusta: '👍 Te gustó', cambiar: '✏️ Pediste cambios', no: '👎 Descartaste' }[r.estado]}: ${r.titulo}`, n: r.negocio })),
-    ...(ho.data || []).map(o => ({ f: o.terminada || o.creada, t: `${{ lista: '✔️ Orden lista', error: '⚠️ No se pudo', cancelada: '· Cancelaste' }[o.estado]}: ${o.texto.slice(0, 90)}`, n: o.negocio }))]
+    ...(ho.data || []).filter(o => ['lista', 'error', 'cancelada'].includes(o.estado)).slice(0, 15).map(o => ({ f: o.terminada || o.creada, t: `${{ lista: '✔️ Orden lista', error: '⚠️ No se pudo', cancelada: '· Cancelaste' }[o.estado]}: ${o.texto.slice(0, 90)}`, n: o.negocio }))]
     .filter(x => x.f).sort((a, b) => new Date(b.f) - new Date(a.f)).slice(0, 30);
   const data = com.data;
   m.innerHTML = `<h2>Alción te pide (${(ap.data || []).length})</h2>` + ((ap.data || []).map(tarjetaPermiso).join('') || '<p class="vacio">Nada esperando tu sí.</p>')
     + (() => {   // 2.0.8: solo los 3 últimos a la vista; el resto, plegado (pedido de Raúl)
-      const fila = x => `<div class="peq" style="padding:6px 0;border-bottom:1px solid var(--line)">${h(x.t)}<div class="muted">${h(nombreNegocio(x.n))} · ${hace(x.f)}</div></div>`;
+      const fila = x => `<div class="peq" style="padding:6px 0;border-bottom:1px solid var(--line)">${h(x.t)}${x.fin ? `<div class="${x.fin.startsWith('⚠') ? 'warn' : x.fin.startsWith('✔') ? 'ok' : 'muted'}">${h(x.fin)}</div>` : ''}<div class="muted">${h(nombreNegocio(x.n))} · ${hace(x.f)}</div></div>`;
       if (!hist.length) return `<h2>Historial</h2><div class="card"><span class="muted">Sin movimientos todavía.</span></div>`;
       return `<h2>Historial</h2><div class="card">${hist.slice(0, 3).map(fila).join('')}${hist.length > 3
         ? `<details class="plegado"><summary>Ver todo el historial (${hist.length - 3} más)</summary>${hist.slice(3).map(fila).join('')}</details>` : ''}</div>`;

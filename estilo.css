@@ -150,3 +150,4 @@ details.agenda>summary::-webkit-details-marker{display:none}
 .ag-n.warn b{color:#f5c96a}.ag-ver{margin-left:auto;color:var(--muted);font-size:14px}
 .ag-t{margin:12px 0 4px;font-weight:700;font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 .ag-i{padding:7px 0;border-bottom:1px solid var(--line)}
+.listos details.hilo{opacity:.72}.listos details.hilo>summary small{display:none}
