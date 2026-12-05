@@ -131,3 +131,22 @@ html{background:#0b1216}body{background:transparent!important}
 .hilo-tit{display:flex;align-items:center;gap:8px;font-weight:700;font-size:17px;margin-bottom:6px}.hilo-tit span:not(.estrellas){flex:1}
 .estrellas{white-space:nowrap;letter-spacing:2px}.estrellas i{font-style:normal;color:var(--line)}.estrellas i.on{color:#ffd76a;text-shadow:0 0 8px rgba(255,215,106,.7)}
 .info{border:0;background:transparent;color:var(--acc);font-size:20px;padding:4px 8px}
+/* 2.0.11 · tuerca de ajustes junto al estado de la laptop */
+.barra-fila{display:flex;align-items:center;position:sticky;top:calc(64px + env(safe-area-inset-top));z-index:4;background:var(--bg);border-bottom:1px solid var(--line)}
+.barra-fila .barra-estado{flex:1;position:static;border-bottom:0;background:transparent}
+.barra-fila .barra-estado:empty{display:block;min-height:30px}
+.tuerca{flex:none;background:transparent;border:0;color:var(--muted);font-size:22px;line-height:1;padding:6px 14px;cursor:pointer}
+.tuerca:active{color:var(--acc)}
+/* 2.0.11 · temas plegables como chats */
+details.hilo>summary{list-style:none;cursor:pointer;flex-wrap:wrap}
+details.hilo>summary::-webkit-details-marker{display:none}
+details.hilo>summary small{flex-basis:100%;font-weight:400;font-size:13px;margin-left:2px}
+details.hilo:not([open]){margin:10px 0}
+details.hilo[open]>summary{margin-bottom:10px}
+/* 2.0.11 · agenda en Métricas */
+details.agenda>summary{list-style:none;display:flex;align-items:center;gap:18px;cursor:pointer}
+details.agenda>summary::-webkit-details-marker{display:none}
+.ag-n{display:flex;align-items:center;gap:8px}.ag-n b{font-size:30px}.ag-n small{color:var(--muted);line-height:1.15}
+.ag-n.warn b{color:#f5c96a}.ag-ver{margin-left:auto;color:var(--muted);font-size:14px}
+.ag-t{margin:12px 0 4px;font-weight:700;font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.ag-i{padding:7px 0;border-bottom:1px solid var(--line)}

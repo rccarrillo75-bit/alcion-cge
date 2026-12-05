@@ -116,6 +116,7 @@ async function estadoLaptop() {
 
 // ---------- Navegación ----------
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => mostrar(b.dataset.v));
+$('#b-ajustes').onclick = () => mostrar('ajustes');   // 2.0.11: tuerca siempre a mano
 function mostrar(v) {
   S.vista = v; document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   ({ inicio: vInicio, ordenes: vOrdenes, metricas: vMetricas, bandeja: vBandeja, capturar: vCapturar, ajustes: vAjustes }[v] || vInicio)();
@@ -282,27 +283,48 @@ async function vOrdenes() {
     <div class="burbuja-al">${o.estado === 'lista' || o.estado === 'error' ? `<div class="respuesta">${h(o.respuesta)}</div>`
       : `<span class="muted">${o.estado === 'nueva' ? 'Recibida…' : o.estado === 'en_cola' ? '⏸ En cola: ' + h(o.motivo || '') : o.estado === 'cancelada' ? 'Cancelada' : h(o.paso || 'Alción trabaja…')}</span>
          ${['nueva', 'en_cola'].includes(o.estado) ? `<div class="fila" style="margin-top:8px"><button class="ghost" data-cancelar="${o.id}">Cancelar</button>${o.urgente ? '' : `<button class="btn" data-ahora="${o.id}">Hacer ahora</button>`}</div>` : ''}`}</div>`;
-  $('#o-lista').innerHTML = [...grupos.entries()].map(([k, os]) => {
+  // 2.0.11: cada tema cerrado como un chat (título, estrellas, en qué va); al tocarlo se despliega la conversación
+  $('#o-lista').innerHTML = `<p class="muted peq" style="margin:4px 2px 8px">✦ entendido · ✦✦ hecho y aprobado · ✦✦✦ programado</p>` + ([...grupos.entries()].map(([k, os], i) => {
     const raiz = os.find(o => o.id === k) || os[os.length - 1];
     const titulo = raiz.titulo || os.find(o => o.titulo)?.titulo || tituloCorto(raiz.texto);
-    const etapa = Math.max(...os.map(o => o.etapa || 0));
-    return `<div class="hilo" style="--c:${colorHilo(k)}"><div class="hilo-tit">${estrellas(etapa)}<span>${h(titulo)}</span><button class="info" data-info aria-label="Qué significan las estrellas">ⓘ</button></div>
-      ${os.slice().reverse().map(burbuja).join('')}</div>`;
-  }).join('') || '<p class="vacio">Todavía no hay órdenes para este negocio.</p>';
-  $('#o-lista').querySelectorAll('[data-info]').forEach(b => b.onclick = () => toast(INFO_ESTRELLAS));
+    const etapa = Math.max(...os.map(o => Math.max(o.etapa || 0, o.estado === 'lista' ? 1 : 0)));
+    const ult = os[0], vivo = ['nueva', 'en_cola', 'en_curso'].includes(ult.estado);
+    const enQue = vivo ? (ult.estado === 'en_curso' ? 'Alción trabaja' : 'En cola') : ['Recibida', 'Entendida', 'Aprobada · falta programar', 'Programada'][etapa];
+    return `<details class="hilo" style="--c:${colorHilo(k)}" ${vivo ? 'open' : ''}><summary class="hilo-tit">${estrellas(etapa)}<span>${h(titulo)}</span><small class="muted">${h(enQue)} · ${hace(ult.creada)}${os.length > 1 ? ` · ${os.length} mensajes` : ''}</small></summary>
+      ${os.slice().reverse().map(burbuja).join('')}</details>`;
+  }).join('') || '<p class="vacio">Todavía no hay órdenes para este negocio.</p>');
   activarDecisiones();
 }
 
 // ---------- Métricas ----------
 async function vMetricas() {
   const m = $('#vista'); m.innerHTML = '<p class="vacio">Cargando métricas…</p>';
-  const { data } = await sb.from('metricas').select('*').order('fecha', { ascending: false }).limit(60);
+  const [{ data }, { data: aprob }] = await Promise.all([
+    sb.from('metricas').select('*').order('fecha', { ascending: false }).limit(60),
+    sb.from('ordenes').select('id,hilo,titulo,texto,etapa,negocio,creada').gte('etapa', 2).order('creada', { ascending: false }).limit(200)]);
   const ult = {}; (data || []).forEach(r => { if (!ult[r.negocio]) ult[r.negocio] = r; });
+  // 2.0.11: lo aprobado que falta programar = temas cuya etapa máxima es ✦✦ (aprobado), por negocio
+  const porProgramar = neg => {
+    const g = new Map();
+    (aprob || []).filter(o => o.negocio === neg).forEach(o => { const k = o.hilo || o.id; const x = g.get(k); if (!x || (o.etapa || 0) > x.etapa) g.set(k, { etapa: o.etapa || 0, titulo: o.titulo || (x && x.titulo) || tituloCorto(o.texto) }); else if (!x.titulo && o.titulo) x.titulo = o.titulo; });
+    return [...g.values()].filter(x => x.etapa === 2);
+  };
   const d = (ult[S.negocio] || {}).datos;
   const todos = Object.values(ult).map(r => r.datos);
   const suma = k => todos.reduce((a, x) => a + (Number(x[k]) || 0), 0);
   const gasto = todos.reduce((a, x) => a + ((x.meta || {}).gasto_usd || 0), 0), res = todos.reduce((a, x) => a + ((x.meta || {}).resultados || 0), 0);
   let html = `<h2>${h(nombreNegocio(S.negocio))}</h2>`;
+  { // 2.0.11 · Agenda: programado y por programar, cerrada; se abre al tocarla
+    const ag = (d && d.agenda) || {}, pp = porProgramar(S.negocio);
+    const fecha = f => new Date(f.length > 10 ? f + 'Z' : f + 'T12:00:00Z').toLocaleString('es', { weekday: 'short', day: 'numeric', month: 'short', hour: f.length > 10 ? '2-digit' : undefined, minute: f.length > 10 ? '2-digit' : undefined });
+    html += `<details class="card agenda" id="m-agenda"><summary><span class="ag-n"><b>${ag.programadas_7d != null ? ag.programadas_7d : '—'}</b><small>programadas<br>7 días</small></span>
+      <span class="ag-n ${pp.length ? 'warn' : ''}"><b>${pp.length}</b><small>aprobadas sin<br>programar</small></span><span class="ag-ver">Ver ▾</span></summary>
+      ${ag.falta ? `<p class="peq warn" style="margin:10px 0 0">⚠ ${h(ag.falta)}</p>` : ''}
+      ${pp.length ? `<div class="ag-t">Por programar</div>${pp.map(x => `<div class="ag-i">✦✦ ${h(x.titulo)}</div>`).join('')}` : ''}
+      <div class="ag-t">Programado${ag.hasta ? ` (hasta ${h(fecha(ag.hasta))})` : ''}</div>
+      ${(ag.proximas || []).map(x => `<div class="ag-i"><b>${h(fecha(x.fecha))}</b> · ${h(x.redes.join(', '))}<div class="muted peq">${h(x.texto)}</div></div>`).join('') || '<div class="muted peq">Nada programado en GoHighLevel.</div>'}
+      ${ag.programadas_14d != null ? `<div class="muted peq" style="margin-top:6px">${ag.programadas_14d} piezas en 14 días (cada pieza cuenta una vez aunque vaya a varias redes).</div>` : ''}</details>`;
+  }
   if (!d) html += '<p class="vacio">Sin métricas todavía. La laptop las sube cuando lee GoHighLevel y Meta.</p>';
   else {
     const crec = d.crecimiento_pct != null ? `${d.crecimiento_pct > 0 ? '+' : ''}${d.crecimiento_pct}%` : `+${num(d.seguidores_nuevos)}`;
@@ -316,7 +338,12 @@ async function vMetricas() {
     const redes = Object.entries(d.por_red || {}).filter(([, v]) => v.vistas);
     const max = Math.max(1, ...redes.map(([, v]) => v.vistas));
     if (redes.length) html += '<h2>Vistas por red</h2><div class="card">' + redes.map(([r, v]) => `<div class="barra"><span class="n">${h(r)}</span><span class="b" style="width:${Math.round(v.vistas * 60 / max)}%"></span><span>${num(v.vistas)}</span></div>`).join('') + '</div>';
-    if (d.mejor_publicacion) html += `<h2>Mejor publicación</h2><div class="card"><div class="peq">${h(d.mejor_publicacion.texto)}</div><div class="muted peq">${h(d.mejor_publicacion.red)} · ${h(d.mejor_publicacion.fecha)} · ${num(d.mejor_publicacion.interacciones)} interacciones</div></div>`;
+    const mp = d.mejor_publicacion;
+    const desglose = x => x.puntaje != null ? `💬 ${num(x.comentarios)} · ♥ ${num(x.me_gusta)} · ↗ ${num(x.compartidos)}` : `${num(x.interacciones)} interacciones`;
+    if (mp) html += `<h2>Mejor publicación · 30 días</h2><div class="card"><div class="peq">${h(mp.texto)}</div><div class="muted peq">${h(mp.red)} · ${h(mp.fecha)} · ${desglose(mp)}</div>
+      ${mp.criterio ? `<details class="peq" style="margin-top:8px"><summary class="muted">Cómo se elige · la mejor de cada red</summary><p class="muted" style="margin:6px 0">${h(mp.criterio)} Comparadas: ${num(mp.comparadas)}.</p>
+        ${(mp.por_red || []).map(x => `<div class="ag-i"><b>${h(x.red)}</b> · ${desglose(x)}<div class="muted">${h(x.texto.slice(0, 90))}</div></div>`).join('')}
+        ${(mp.sin_datos || []).length ? `<p class="muted" style="margin:6px 0 0">GoHighLevel no informa interacciones de ${h(mp.sin_datos.join(', '))}: sus comentarios no entran en la comparación.</p>` : ''}</details>` : ''}</div>`;
     if ((d.sugerencias || []).length) html += `<h2>Optimizaciones sugeridas</h2><div class="card">${d.sugerencias.map(s => `<div style="display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)"><span style="font-size:20px">${{ conectar: '🔗', publicar: '📅', repartir: '⚖️', probar: '🌱', medir: '📊' }[s.tipo] || '💡'}</span><span>${h(s.texto)}</span></div>`).join('')}
       <div class="fila" style="margin-top:10px"><button class="ghost" id="m-sug">Que Alción me ayude con esto</button></div></div>`;
     html += `<p class="muted peq">Fuentes: ${h((d.fuentes || []).join(' · '))}. Actualizado ${hace(ult[S.negocio].actualizado)}.</p>`;
@@ -521,12 +548,12 @@ function vAjustes() {
   $('#a-salir').onclick = async () => { await sb.auth.signOut(); location.reload(); };
 }
 
-const ESTADO_MEJORA = { nueva: 'Enviada', recibida: 'Recibida por el constructor', en_construccion: 'En construcción', hecha: 'Hecha', descartada: 'No se hará' };
+const ESTADO_MEJORA = { nueva: 'Enviada', recibida: 'Recibida',en_construccion: 'En construcción', hecha: 'Hecha', descartada: 'No se hará' };
 async function listaMejoras() {
   const { data } = await sb.from('mejoras').select('*').order('creada', { ascending: false }).limit(20);
   const e = $('#m-lista'); if (!e) return;
   const tarjeta = m => `<div class="mejora"><span class="chip ${m.estado === 'hecha' ? 'ok' : m.estado === 'descartada' ? 'warn' : ''}">${h(ESTADO_MEJORA[m.estado] || m.estado)}${m.version ? ' · ' + h(m.version) : ''}</span>
-    <span class="peq muted"> ${h({ telefono: 'teléfono', computadora: 'computadora', alcion: 'Alción' }[m.origen] || '')} · ${hace(m.creada)}</span>
+    <span class="peq muted"> ${h({ telefono: 'Pedida por ti (fundador) desde el teléfono', computadora: 'Pedida por ti (fundador) desde la computadora', alcion: 'Pedida por ti a Alción en el chat de un cliente' }[m.origen] || '')} · ${hace(m.creada)}</span>
     <div>${h(m.texto.slice(0, 220))}${(m.capturas || []).length ? ` <span class="peq muted">· 📷 ${m.capturas.length}</span>` : ''}</div>${m.respuesta ? `<div class="peq muted">${h(m.respuesta)}</div>` : ''}</div>`;
   // 2.0.8: a la vista solo lo que está en camino; lo hecho o descartado queda plegado
   const cerrada = m => ['hecha', 'descartada'].includes(m.estado);
@@ -658,7 +685,7 @@ async function revisarVersion() {
 function mostrarBannerVersion() {
   const d = S.nuevaVersion; let b = $('#banner-version');
   if (!d) { if (b) b.remove(); return; }
-  if (!b) { b = document.createElement('div'); b.id = 'banner-version'; b.className = 'card'; b.style.margin = '10px 12px 0'; $('#estado-laptop').after(b); }
+  if (!b) { b = document.createElement('div'); b.id = 'banner-version'; b.className = 'card'; b.style.margin = '10px 12px 0'; $('#estado-laptop').parentElement.after(b); }
   b.innerHTML = `<div class="tit">Nueva versión ${h(d.version)}</div>${d.notas ? `<div class="peq muted">${h(d.notas)}</div>` : ''}
     <div class="fila" style="margin-top:8px"><button class="btn" id="v-instalar">Instalar</button></div>
     <div class="peq muted" style="margin-top:6px">Se descarga y Android te pregunta si instalar. Se instala encima: no pierdes nada.</div>`;

@@ -2,7 +2,7 @@
 // «Bienvenida»: recorrido completo la primera vez que alguien abre la app.
 // «Novedades»: al llegar una versión con cosas nuevas, 2 a 5 pasos de «toca aquí, mira allá».
 // REGLA DEL CONSTRUCTOR: cada versión con algo visible nuevo agrega aquí sus pasos (GUIA.novedades['x.y.z']).
-const GUIA_VERSION = '2.0.9';
+const GUIA_VERSION = '2.0.11';
 const GUIA = {
   bienvenida: [
     { titulo: 'Te doy la bienvenida', texto: 'Esta app es tu <b>control remoto</b>. Alción, tu directora de crecimiento, trabaja en la laptop: investiga, crea y programa el contenido de tus negocios. Te muestro todo en un minuto.' },
@@ -14,7 +14,7 @@ const GUIA = {
     { v: 'inicio', sel: 'nav [data-v="bandeja"]', titulo: 'Bandeja', texto: 'Lo que Alción te pide aprobar (publicar, gastar, enviar) y el historial. Cada pieza se aprueba sola: Me gusta, Cambiar o No.' },
     { v: 'inicio', sel: 'nav [data-v="metricas"]', titulo: 'Métricas', texto: 'Crecimiento, alcance, comentarios, conversaciones, la mejor publicación y optimizaciones sugeridas.' },
     { v: 'inicio', sel: 'nav [data-v="capturar"]', titulo: 'Material', texto: 'Sube fotos y videos para un cliente. También desde cualquier app: Compartir → «Alción».' },
-    { v: 'inicio', sel: '#i-ajustes', titulo: 'Ajustes', texto: 'Mejoras de la app, contraseña, cómo funciona y estos recorridos para verlos otra vez.' },
+    { v: 'inicio', sel: '#b-ajustes', titulo: 'Ajustes ⚙', texto: 'Mejoras de la app, contraseña, cómo funciona y estos recorridos para verlos otra vez.' },
     { titulo: 'Tú decides', texto: 'Nada se publica, gasta ni envía sin tu sí. Las claves de las herramientas viven solo en la laptop, nunca en el teléfono.' },
   ],
   novedades: {
@@ -34,6 +34,12 @@ const GUIA = {
       { v: 'inicio', sel: '#negocio', titulo: 'Paso 1 · Nuevo cliente desde aquí', texto: 'Abre la lista de negocios y elige «＋ Nuevo cliente…». Son 4 pasos cortos; la laptop crea su carpeta completa, el brief y los criterios de contenido, y Alción te pregunta lo que falte.' },
       { v: 'ordenes', sel: '.hilo-tit', titulo: 'Paso 2 · Órdenes con título y estrellas', texto: 'Todo lo de un mismo tema va junto y con su color. ✦ entendido · ✦✦ hecho y aprobado · ✦✦✦ programado. Toca ⓘ para recordarlo.' },
       { v: 'inicio', sel: '#estado-laptop', titulo: 'Paso 3 · Reserva de sesión', texto: 'Sobre 85 % de tu sesión de 5 horas no empieza producción pesada; sobre 95 % guarda la reserva para que los avisos y buzones sigan vivos.' },
+    ],
+    '2.0.11': [
+      { v: 'inicio', sel: '#b-ajustes', titulo: 'Paso 1 · La tuerca ⚙', texto: 'Ajustes ahora está siempre aquí, a la derecha del estado de la laptop, en cualquier pantalla.' },
+      { v: 'metricas', sel: '#m-agenda', titulo: 'Paso 2 · Programado y por programar', texto: 'En Métricas, arriba: cuántas piezas hay programadas en 7 días y cuántas aprobaste y falta programar. Tócalo para ver la lista y fechas.' },
+      { v: 'ordenes', sel: 'details.hilo', titulo: 'Paso 3 · Temas como chats', texto: 'Cada pedido queda cerrado con su título, sus estrellas y en qué va. Tócalo para abrir la conversación.' },
+      { v: 'metricas', sel: '#m-agenda', titulo: 'Paso 4 · Mejor publicación más justa', texto: 'Abajo, la mejor de 30 días ahora cuenta comentarios y compartidos (valen 3) y me gusta (1), con la mejor de cada red y por qué.' },
     ],
   },
 };
@@ -81,7 +87,7 @@ const Guia = (() => {
           velo.style.display = 'none';
           luz.style.cssText = `display:block;left:${r.left - 6}px;top:${r.top - 6}px;width:${r.width + 12}px;height:${r.height + 12}px`;
           const abajo = r.bottom + 16 + ch < innerHeight;
-          card.style.top = (abajo ? r.bottom + 16 : Math.max(10, r.top - 16 - ch)) + 'px';
+          card.style.top = Math.min(innerHeight - ch - 10, abajo ? r.bottom + 16 : Math.max(10, r.top - 16 - ch)) + 'px';
           card.style.left = Math.min(Math.max(10, r.left + r.width / 2 - cw / 2), innerWidth - cw - 10) + 'px';
         } else {
           luz.style.display = 'none'; velo.style.display = 'block';
