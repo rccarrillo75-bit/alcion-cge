@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e181c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icono-192.png">
+<title>CGE · Alción</title>
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<div class="cielo" aria-hidden="true"></div>
+<div id="entrar" class="pantalla" hidden>
+  <svg class="pleyades" viewBox="0 0 220 150" aria-hidden="true">
+    <line x1="58" y1="40" x2="84" y2="70"/><line x1="84" y1="70" x2="112" y2="78"/><line x1="112" y1="78" x2="150" y2="74"/>
+    <line x1="150" y1="74" x2="162" y2="58"/><line x1="112" y1="78" x2="96" y2="104"/><line x1="58" y1="40" x2="70" y2="18"/>
+    <circle cx="58" cy="40" r="2.2"/><circle cx="70" cy="18" r="1.6"/><circle cx="84" cy="70" r="2"/><circle cx="96" cy="104" r="1.8"/>
+    <circle cx="150" cy="74" r="2.3"/><circle cx="162" cy="58" r="1.5"/><defs><radialGradient id="halo"><stop offset="0" stop-color="#ffffff" stop-opacity=".95"/><stop offset=".25" stop-color="#cfc4ff" stop-opacity=".55"/><stop offset=".6" stop-color="#7fd1c7" stop-opacity=".15"/><stop offset="1" stop-color="#7fd1c7" stop-opacity="0"/></radialGradient></defs><circle class="halo" cx="112" cy="78" r="22" fill="url(#halo)"/><circle class="alcion" cx="112" cy="78" r="3.6"/>
+    <text x="118" y="96">ALCIÓN</text></svg>
+  <h1>Alción</h1>
+  <p class="lab">Cognisium Lab · laboratorio estelar</p>
+  <p class="muted">Tu agencia, en tu teléfono</p>
+  <form id="f-entrar">
+    <input id="correo" type="email" autocomplete="username" placeholder="Correo" required>
+    <input id="clave" type="password" autocomplete="current-password" placeholder="Contraseña" required>
+    <button class="btn">Entrar</button>
+    <p id="e-entrar" class="bad"></p>
+  </form>
+  <p class="muted pie">La contraseña está en la laptop: CGE → Ajustes ⚙ → Teléfono.</p>
+</div>
+
+<div id="app" hidden>
+  <header>
+    <div class="marca"><span class="estrella chica">✦</span> Alción</div>
+    <select id="negocio" aria-label="Negocio"></select>
+    <span id="laptop" class="chip" title="Estado de la laptop">…</span>
+  </header>
+  <div id="estado-laptop" class="barra-estado"></div>
+  <main id="vista"></main>
+  <nav>
+    <button data-v="inicio" class="on"><i>◎</i>Hoy</button>
+    <button data-v="ordenes"><i>✎</i>Órdenes</button>
+    <button data-v="metricas"><i>▤</i>Métricas</button>
+    <button data-v="bandeja"><i>✉</i>Bandeja</button>
+    <button data-v="capturar"><i>＋</i>Material</button>
+  </nav>
+</div>
+
+<dialog id="d-compartir">
+  <h2>Para Alción</h2>
+  <p id="c-que" class="muted"></p>
+  <label>¿Para qué cliente?</label>
+  <div id="c-clientes" class="lista-clientes"></div>
+  <textarea id="c-nota" rows="2" placeholder="Nota opcional: «quiero algo así para la serie Parravicini»"></textarea>
+  <div class="fila">
+    <button class="ghost" id="c-cancelar">Cancelar</button>
+    <button class="ghost" id="c-guardar">Guardar</button>
+    <button class="btn" id="c-analizar">Guardar y que lo analice</button>
+  </div>
+</dialog>
+<dialog id="d-alta"></dialog>
+<div id="toast"></div>
+<script src="vendor/supabase.js"></script>
+<script src="guia.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

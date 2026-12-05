@@ -1,0 +1,101 @@
+// CGE 2.0.8 · Recorridos guiados (pedido de Raúl, 2026-12-05).
+// «Bienvenida»: recorrido completo la primera vez que alguien abre la app.
+// «Novedades»: al llegar una versión con cosas nuevas, 2 a 5 pasos de «toca aquí, mira allá».
+// REGLA DEL CONSTRUCTOR: cada versión con algo visible nuevo agrega aquí sus pasos (GUIA.novedades['x.y.z']).
+const GUIA_VERSION = '2.0.9';
+const GUIA = {
+  bienvenida: [
+    { titulo: 'Te doy la bienvenida', texto: 'Esta app es tu <b>control remoto</b>. Alción, tu directora de crecimiento, trabaja en la laptop: investiga, crea y programa el contenido de tus negocios. Te muestro todo en un minuto.' },
+    { v: 'inicio', sel: '#negocio', titulo: 'Elige el negocio', texto: 'Cada negocio tiene su espacio, su contenido y sus métricas. Todo lo que pidas va al negocio elegido aquí.' },
+    { v: 'inicio', sel: '#o-texto', titulo: 'Pídele algo a Alción', texto: 'Escribe lo que necesitas: «haz el carrusel del martes», «¿cómo vamos esta semana?».' },
+    { v: 'inicio', sel: '#o-mic', titulo: 'O díctalo', texto: 'Toca el micrófono y habla: el texto aparece en vivo. Otro toque termina.' },
+    { v: 'inicio', sel: '#laptop', titulo: 'Estado de la laptop', texto: 'Aquí ves si la laptop está lista o trabajando. Debajo, la batería y el uso de tu plan de Claude, con la hora del dato.' },
+    { v: 'inicio', sel: 'nav [data-v="ordenes"]', titulo: 'Órdenes', texto: 'En qué va cada pedido. Si espera, te dice por qué (prioridad, sesión de Claude, batería) y puedes adelantarlo con «Hacer ahora».' },
+    { v: 'inicio', sel: 'nav [data-v="bandeja"]', titulo: 'Bandeja', texto: 'Lo que Alción te pide aprobar (publicar, gastar, enviar) y el historial. Cada pieza se aprueba sola: Me gusta, Cambiar o No.' },
+    { v: 'inicio', sel: 'nav [data-v="metricas"]', titulo: 'Métricas', texto: 'Crecimiento, alcance, comentarios, conversaciones, la mejor publicación y optimizaciones sugeridas.' },
+    { v: 'inicio', sel: 'nav [data-v="capturar"]', titulo: 'Material', texto: 'Sube fotos y videos para un cliente. También desde cualquier app: Compartir → «Alción».' },
+    { v: 'inicio', sel: '#i-ajustes', titulo: 'Ajustes', texto: 'Mejoras de la app, contraseña, cómo funciona y estos recorridos para verlos otra vez.' },
+    { titulo: 'Tú decides', texto: 'Nada se publica, gasta ni envía sin tu sí. Las claves de las herramientas viven solo en la laptop, nunca en el teléfono.' },
+  ],
+  novedades: {
+    '2.0.7': [
+      { v: 'inicio', sel: '#i-ajustes', titulo: 'Paso 1 · Toca «Ajustes de la app»', texto: 'Ahí está lo nuevo: el buzón de mejoras.' },
+      { v: 'ajustes', sel: '#m-texto', titulo: 'Paso 2 · Correcciones y cambios', texto: 'Escribe una idea o un error de la app, no de un cliente. Llega directo al constructor.' },
+      { v: 'ajustes', sel: '#m-mic', titulo: 'Paso 3 · O díctala', texto: 'El micrófono ya escribe en vivo lo que dices. Otro toque termina.' },
+      { v: 'ajustes', sel: '#m-enviar', titulo: 'Paso 4 · Envíala', texto: 'Debajo ves en qué va cada una: recibida, en construcción o hecha, con su versión.' },
+      { v: 'inicio', sel: '#estado-laptop', titulo: 'Batería y plan de Claude al día', texto: 'Con la hora del dato. Si la laptop tiene poca batería y no está cargando, la producción espera.' },
+      { titulo: 'Cada pieza se aprueba sola', texto: 'Si Alción entrega un video y un carrusel, te llegan por separado. Un «Me gusta» al video lo manda a programar sin esperar las imágenes.' },
+    ],
+    '2.0.8': [
+      { v: 'ajustes', sel: '#m-adjuntar', titulo: 'Captura en las mejoras', texto: 'Toca «Adjuntar captura» y elige el pantallazo: así se entiende exacto qué botón o pantalla dices. Escribe también qué cambiar.' },
+      { v: 'ajustes', sel: '#g-ver', titulo: 'Recorridos', texto: 'Desde ahora, cada versión nueva te muestra lo que cambió, paso a paso. Aquí vuelves a verlos cuando quieras.' },
+    ],
+    '2.0.9': [
+      { v: 'inicio', sel: '#negocio', titulo: 'Paso 1 · Nuevo cliente desde aquí', texto: 'Abre la lista de negocios y elige «＋ Nuevo cliente…». Son 4 pasos cortos; la laptop crea su carpeta completa, el brief y los criterios de contenido, y Alción te pregunta lo que falte.' },
+      { v: 'ordenes', sel: '.hilo-tit', titulo: 'Paso 2 · Órdenes con título y estrellas', texto: 'Todo lo de un mismo tema va junto y con su color. ✦ entendido · ✦✦ hecho y aprobado · ✦✦✦ programado. Toca ⓘ para recordarlo.' },
+      { v: 'inicio', sel: '#estado-laptop', titulo: 'Paso 3 · Reserva de sesión', texto: 'Sobre 85 % de tu sesión de 5 horas no empieza producción pesada; sobre 95 % guarda la reserva para que los avisos y buzones sigan vivos.' },
+    ],
+  },
+};
+
+const Guia = (() => {
+  const st = document.createElement('style');
+  st.textContent = `.guia-velo{position:fixed;inset:0;z-index:9998;background:rgba(4,8,14,.66)}
+.guia-luz{position:fixed;z-index:9999;border-radius:12px;box-shadow:0 0 0 9999px rgba(4,8,14,.66),0 0 0 3px #7fd1c7,0 0 26px #7fd1c7;pointer-events:none;transition:all .25s}
+.guia-card{position:fixed;z-index:10000;width:min(360px,92vw);background:#14202a;color:#e9f1f4;border:1px solid #7fd1c7;border-radius:14px;padding:16px 18px;box-shadow:0 10px 40px rgba(0,0,0,.5);font:16px/1.45 system-ui,sans-serif}
+.guia-card .gp{font-size:12px;color:#7fd1c7;letter-spacing:.05em;text-transform:uppercase}
+.guia-card h3{margin:4px 0 6px;font-size:19px}.guia-card p{margin:0 0 14px}
+.guia-card .gb{display:flex;gap:8px;justify-content:flex-end}
+.guia-card button{border-radius:12px;padding:11px 16px;font:inherit;border:1px solid #7fd1c7;background:transparent;color:#e9f1f4;cursor:pointer}
+.guia-card button.g1{background:#7fd1c7;color:#08221f;font-weight:600}.guia-card button.g0{border-color:transparent;opacity:.75}`;
+  document.head.appendChild(st);
+  const dormir = ms => new Promise(r => setTimeout(r, ms));
+  async function buscar(sel) {
+    for (let i = 0; i < 30; i++) {
+      const e = sel && document.querySelector(sel);
+      if (e && e.getBoundingClientRect().width) return e;
+      await dormir(100);
+    }
+    return null;
+  }
+  const cmp = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
+  function novedadesDesde(vista, actual) {
+    return Object.keys(GUIA.novedades).filter(v => cmp(v, vista) > 0 && cmp(v, actual) <= 0).sort(cmp).flatMap(v => GUIA.novedades[v]);
+  }
+  async function correr(pasos, ir, nombre) {
+    if (!pasos || !pasos.length) return;
+    const velo = document.createElement('div'), luz = document.createElement('div'), card = document.createElement('div');
+    velo.className = 'guia-velo'; luz.className = 'guia-luz'; card.className = 'guia-card';
+    document.body.append(velo, luz, card);
+    try {
+      for (let i = 0; i < pasos.length; i++) {
+        const p = pasos[i];
+        if (p.v && ir) { await ir(p.v); await dormir(150); }
+        const e = p.sel ? await buscar(p.sel) : null;
+        card.innerHTML = `<div class="gp">${nombre} · ${i + 1} de ${pasos.length}</div><h3>${p.titulo}</h3><p>${p.texto}</p>
+          <div class="gb"><button class="g0">Saltar</button>${i ? '<button class="g2">Atrás</button>' : ''}<button class="g1">${i === pasos.length - 1 ? 'Listo' : 'Siguiente'}</button></div>`;
+        const ch = card.offsetHeight || 190, cw = card.offsetWidth || 340;
+        if (e) {
+          e.scrollIntoView({ block: 'center' }); await dormir(120);
+          const r = e.getBoundingClientRect();
+          velo.style.display = 'none';
+          luz.style.cssText = `display:block;left:${r.left - 6}px;top:${r.top - 6}px;width:${r.width + 12}px;height:${r.height + 12}px`;
+          const abajo = r.bottom + 16 + ch < innerHeight;
+          card.style.top = (abajo ? r.bottom + 16 : Math.max(10, r.top - 16 - ch)) + 'px';
+          card.style.left = Math.min(Math.max(10, r.left + r.width / 2 - cw / 2), innerWidth - cw - 10) + 'px';
+        } else {
+          luz.style.display = 'none'; velo.style.display = 'block';
+          card.style.top = Math.max(10, (innerHeight - ch) / 2) + 'px'; card.style.left = (innerWidth - cw) / 2 + 'px';
+        }
+        const r = await new Promise(res => {
+          card.querySelector('.g1').onclick = () => res(1);
+          card.querySelector('.g0').onclick = () => res(0);
+          const b = card.querySelector('.g2'); if (b) b.onclick = () => res(-1);
+        });
+        if (r === 0) break;
+        if (r === -1) i -= 2;
+      }
+    } finally { velo.remove(); luz.remove(); card.remove(); }
+  }
+  return { correr, novedadesDesde, cmp };
+})();
