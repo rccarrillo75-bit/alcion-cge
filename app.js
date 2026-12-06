@@ -40,12 +40,15 @@ $('#f-invitacion').onsubmit = async e => {
   const correo = $('#i-correo').value.trim().toLowerCase(), codigo = $('#i-codigo').value.trim().toUpperCase();
   if ($('#i-clave').value !== $('#i-clave2').value) { err.textContent = 'Las dos contraseñas no son iguales.'; return; }
   const b = e.target.querySelector('button'); b.disabled = true; b.textContent = 'Creando…';
-  const { data, error } = await sb.auth.signUp({ email: correo, password: $('#i-clave').value, options: { data: { codigo } } });
+  const { data, error } = await sb.auth.signUp({ email: correo, password: $('#i-clave').value, options: { data: { codigo }, emailRedirectTo: WEB } });
   b.disabled = false; b.textContent = 'Crear mi acceso';
   if (error) { err.textContent = 'No se pudo: revisa que el correo y el código sean exactamente los de la invitación y que no haya vencido (dura 7 días). Si ya tenías acceso, entra con tu contraseña.'; return; }
   if (data.session) { $('#entrar').hidden = true; return abrir(data.user); }
+  // 2.0.15: si la cuenta ya quedó confirmada, entra directo; si no, explica qué hacer (y que el error del enlace no importa)
+  const e2 = await sb.auth.signInWithPassword({ email: correo, password: $('#i-clave').value });
+  if (!e2.error && e2.data.session) { $('#entrar').hidden = true; return abrir(e2.data.user); }
   err.className = 'ok';
-  err.textContent = 'Listo. Te llegó un correo para confirmar: ábrelo, confirma y vuelve aquí a entrar con tu correo y tu contraseña.';
+  err.textContent = 'Tu acceso quedó creado. Abre el correo que te llegó y toca el enlace para confirmar. Si después ves una página de error, no pasa nada: ya quedó confirmado. Vuelve aquí y entra con tu correo y tu contraseña.';
 };
 
 // ---------- 2.0.13: quién soy (fundador, admin o colaborador) y qué puedo hacer en cada negocio ----------
@@ -174,23 +177,32 @@ function mostrar(v) {
 // ---------- Hoy: orden + lo que espera tu sí ----------
 function cajaOrden() {
   if (!puede('ordenar')) return `<div class="card peq muted">Puedes ver ${h(nombreNegocio(S.negocio))}. Para pedirle cosas a Alción, el administrador debe darte el permiso «Pedir cosas a Alción».</div>`;
-  return `<div class="card"><div class="orden"><textarea id="o-texto" rows="2" placeholder="Dile a Alción: «haz…», «corrige…»"></textarea>
-    <button class="mic" id="o-mic" aria-label="Dictar">🎙</button></div>
-    <div class="fila" style="margin-top:8px"><span class="muted peq" id="o-para">Para ${h(nombreNegocio(S.negocio))}</span><button class="btn" id="o-enviar" style="flex:none">Enviar</button></div></div>`;
+  // 2.0.15 (pedido de Raúl): una línea dice a quién le hablas y en qué tema; Enviar fijo debajo del micrófono
+  const r = S.respondiendo && S.respondiendo.negocio === S.negocio ? S.respondiendo : null;
+  return `<div class="card caja-orden"><div class="o-contexto peq" id="o-para">Para <b>Alción</b> · ${h(nombreNegocio(S.negocio))}${r ? `<span class="o-resp">↩ Respondiendo a «${h(r.titulo)}» <button class="x" id="o-noresp" aria-label="Quitar">✕</button></span>` : ''}</div>
+    <div class="orden"><textarea id="o-texto" rows="2" placeholder="${r ? 'Escribe tu respuesta para ese tema…' : 'Dile a Alción: «haz…», «corrige…»'}"></textarea>
+    <div class="o-botones"><button class="mic" id="o-mic" aria-label="Dictar">🎙</button><button class="btn enviar" id="o-enviar" aria-label="Enviar">➤</button></div></div></div>`;
+}
+async function enviarOrden(texto, extra) {
+  const r = S.respondiendo && S.respondiendo.negocio === S.negocio ? S.respondiendo : null;
+  const fila = { negocio: S.negocio, texto, origen: S.porVoz ? 'voz' : 'texto', creado_por: S.usuario.id, ...(r ? { hilo: r.hilo, titulo: r.titulo.slice(0, 120) } : {}), ...(extra || {}) };
+  return sb.from('ordenes').insert(fila);
 }
 function activarOrden(despues) {
   if (!$('#o-mic')) return;
   $('#o-mic').onclick = () => dictar($('#o-texto'), $('#o-mic'));
   $('#o-texto').oninput = () => { if (!$('#o-texto').value) S.porVoz = false; };
+  if ($('#o-noresp')) $('#o-noresp').onclick = () => { S.respondiendo = null; despues && despues(); };
   $('#o-enviar').onclick = async () => {
     const texto = $('#o-texto').value.trim(); if (!texto) return toast('Escribe o dicta la orden.');
     if (!S.negocio) return toast('Elige un negocio arriba.');
     $('#o-enviar').disabled = true;
-    const { error } = await sb.from('ordenes').insert({ negocio: S.negocio, texto, origen: S.porVoz ? 'voz' : 'texto', creado_por: S.usuario.id });
+    const { error } = await enviarOrden(texto);
     $('#o-enviar').disabled = false;
     if (error) return toast('No se envió: ' + error.message);
     $('#o-texto').value = ''; S.porVoz = false;
-    toast(S.laptopViva ? 'Enviada: la laptop la toma en segundos.' : 'Enviada: la laptop la hará al prenderse.');
+    toast((S.respondiendo ? 'Respuesta enviada a ese tema. ' : '') + (S.laptopViva ? 'La laptop la toma en segundos.' : 'La laptop la hará al prenderse.'));
+    S.respondiendo = null;
     despues && despues();
   };
 }
@@ -206,7 +218,8 @@ async function vInicio() {
     sb.from('propuestas').select('*').eq('estado', 'por_decidir').eq('negocio', S.negocio).order('creado', { ascending: false }).limit(12)]);
   let html = '';
   if ((ap.data || []).length) html += '<h2>Alción pide tu sí</h2>' + ap.data.map(tarjetaPermiso).join('');
-  if ((oc.data || []).length) html += '<h2>Trabajando y en cola</h2>' + oc.data.map(tarjetaOrden).join('');
+  const ocVis = (oc.data || []).filter(o => !esResolutor(o));
+  if (ocVis.length) html += '<h2>Trabajando y en cola</h2>' + ocVis.map(tarjetaOrden).join('');
   html += '<h2>Para validar</h2>' + ((rs.data || []).length ? (await Promise.all(rs.data.map(tarjetaResultado))).join('') : '<p class="vacio">Nada por validar. Cuando Alción termine algo, aparece aquí con su vista previa.</p>');
   if ((pr.data || []).length) html += `<h2>Alción propone · tú decides</h2><p class="muted peq">«Me gusta» la convierte en encargo para producir; no publica nada.</p>` + pr.data.map(tarjetaPropuesta).join('');
   html += `<div class="fila" style="margin-top:14px"><button class="ghost" id="i-ajustes">Ajustes de la app</button></div>`;
@@ -264,7 +277,7 @@ async function vistaArchivos(archivos) {
   else if (imgs.length) html += `<img class="media" src="${h(imgs[0].url)}" alt="${h(imgs[0].nombre)}">`;
   for (const a of urls) {
     const t = a.tipo || '';
-    if (t.startsWith('video/')) html += `<video class="media" src="${h(a.url)}" controls playsinline preload="metadata"></video>`;
+    if (t.startsWith('video/')) html += `<video class="media" src="${h(a.url)}" controls playsinline preload="none" poster="" onerror="this.outerHTML='<p class=&quot;peq warn&quot;>Este video no se puede ver dentro de la app.</p>'"></video><div class="peq"><a href="${h(a.url)}" target="_blank" rel="noopener" style="color:var(--acc)">▶ Abrir el video aparte</a></div>`;
     else if (t.startsWith('audio/')) html += `<audio src="${h(a.url)}" controls style="width:100%"></audio>`;
     else if (!t.startsWith('image/')) html += `<div class="peq"><a href="${h(a.url)}" target="_blank" style="color:var(--acc)">Abrir ${h(a.nombre)}</a></div>`;
   }
@@ -331,13 +344,13 @@ async function vOrdenes() {
   if (!$('#o-lista')) return;
   // 2.0.9: las órdenes de un mismo tema van juntas, con su título, su color y sus estrellas
   const grupos = new Map();
-  (data || []).forEach(o => { const k = o.hilo || o.id; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(o); });
+  (data || []).filter(o => !esResolutor(o)).forEach(o => { const k = o.hilo || o.id; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(o); });
   // 2.0.13: quién pidió y quién lo vio (lo marca la base al abrir esta pantalla)
   if (!S.yo.legado && (data || []).length) sb.rpc('marcar_vistas', { p_ids: data.map(o => o.id) }).then(() => {}, () => {});
   const quien = o => o.origen === 'revisor' ? '🔎 revisor del día' : (o.creado_por && o.creado_por !== S.usuario.id && S.yo.correos[o.creado_por]) ? 'pidió ' + S.yo.correos[o.creado_por] : '';
   const vistos = o => (o.vista_por || []).filter(u => u !== o.creado_por).length;
   const burbuja = o => `<div class="burbuja-yo">${o.origen === 'voz' ? '🎙 ' : ''}${h(o.texto)}<div class="muted peq">${hace(o.creada)}${quien(o) ? ' · ' + h(quien(o)) : ''}${vistos(o) ? ` · visto por ${vistos(o)}` : ''}</div></div>
-    <div class="burbuja-al">${o.estado === 'lista' || o.estado === 'error' ? `<div class="respuesta">${h(o.respuesta)}</div>`
+    <div class="burbuja-al">${o.estado === 'lista' || o.estado === 'error' ? `<div class="respuesta">${mdLigero(o.respuesta)}</div>`
       : `<span class="muted">${o.estado === 'nueva' ? 'Recibida…' : o.estado === 'en_cola' ? '⏸ En cola: ' + h(o.motivo || '') : o.estado === 'cancelada' ? 'Cancelada' : h(o.paso || 'Alción trabaja…')}</span>
          ${['nueva', 'en_cola'].includes(o.estado) ? `<div class="fila" style="margin-top:8px"><button class="ghost" data-cancelar="${o.id}">Cancelar</button>${o.urgente ? '' : `<button class="btn" data-ahora="${o.id}">Hacer ahora</button>`}</div>` : ''}`}</div>`;
   // 2.0.11: cada tema cerrado como un chat (título, estrellas, en qué va); al tocarlo se despliega la conversación
@@ -354,17 +367,49 @@ async function vOrdenes() {
     const ult = os[0], vivo = ['nueva', 'en_cola', 'en_curso'].includes(ult.estado);
     const enQue = vivo ? (ult.estado === 'en_curso' ? 'Alción trabaja' : 'En cola') : ['Recibida', 'Entendida', 'Aprobada · falta programar', 'Programada'][etapa];
     return `<details class="hilo" style="--c:${colorHilo(k)}" ${vivo ? 'open' : ''}><summary class="hilo-tit">${estrellas(etapa)}<span>${h(titulo)}</span><small class="muted">${h(enQue)} · ${hace(ult.creada)}${os.length > 1 ? ` · ${os.length} mensajes` : ''}</small></summary>
-      ${os.slice().reverse().map(burbuja).join('')}</details>`;
+      ${os.slice().reverse().map(burbuja).join('')}
+      ${puede('ordenar') ? `<div class="fila acciones-hilo"><button class="ghost" data-responder-hilo="${h(k)}" data-tit="${h(titulo)}">↩ Responder</button><button class="ghost" data-rapido="que" data-hilo="${h(k)}" data-tit="${h(titulo)}">¿Qué pasó?</button><button class="ghost" data-rapido="termina" data-hilo="${h(k)}" data-tit="${h(titulo)}">Termínalo</button></div>` : ''}</details>`;
   }).join('');
   $('#o-lista').innerHTML = `<p class="muted peq" style="margin:4px 2px 8px">✦ entendido · ✦✦ hecho y aprobado · ✦✦✦ programado o terminado</p>`
     + (abiertos.length ? pintar(abiertos) : (entradas.length ? '<p class="vacio">Nada pendiente: todo está listo.</p>' : '<p class="vacio">Todavía no hay órdenes para este negocio.</p>'))
     + (listos.length ? `<h2 style="margin-top:22px">✔ Listo (${listos.length})</h2><div class="listos">${pintar(listos)}</div>` : '');
+  document.querySelectorAll('[data-responder-hilo]').forEach(b => b.onclick = e => {
+    e.preventDefault();
+    S.respondiendo = { hilo: b.dataset.responderHilo, titulo: b.dataset.tit, negocio: S.negocio };
+    vOrdenes().then(() => { const t = $('#o-texto'); if (t) { t.focus(); t.scrollIntoView({ block: 'center' }); } });
+  });
+  document.querySelectorAll('[data-rapido]').forEach(b => b.onclick = async e => {
+    e.preventDefault();
+    const t = b.dataset.tit;
+    const texto = b.dataset.rapido === 'que'
+      ? `¿Qué pasó con «${t}»? Dime en qué va, qué falta y quién lo tiene que hacer. Si te toca a ti, hazlo.`
+      : `Termina «${t}» hasta el final. Lo que falte, hazlo tú; si algo no se puede como se pidió, haz la parte posible y dime cómo completar el resto.`;
+    S.respondiendo = { hilo: b.dataset.hilo, titulo: t, negocio: S.negocio };
+    b.disabled = true;
+    const { error } = await enviarOrden(texto);
+    S.respondiendo = null;
+    if (error) return toast('No se envió: ' + error.message);
+    toast(b.dataset.rapido === 'que' ? 'Le pregunté a Alción por ese tema.' : 'Alción lo termina y te avisa.');
+    vOrdenes();
+  });
   activarDecisiones();
+}
+const esResolutor = o => String(o.titulo || '').startsWith('Resolutor · ');
+// 2.0.15: negritas y listas simples en las respuestas (antes se veían los ** sin formato)
+function mdLigero(t) {
+  return h(t).replace(/\*\*([^*\n]{1,200})\*\*/g, '<b>$1</b>').replace(/(^|\n)[-•] /g, '$1• ').replace(/`([^`\n]{1,120})`/g, '<code>$1</code>');
 }
 
 // ---------- Métricas ----------
 async function vMetricas() {
   const m = $('#vista'); m.innerHTML = '<p class="vacio">Cargando métricas…</p>';
+  if (S.negocio && !S.yo.legado) sb.rpc('pedir_metricas', { p_negocio: S.negocio }).then(() => {}, () => {});   // 2.0.15: datos frescos al abrir
+  try { await vMetricasPintar(m); } catch (e) {
+    m.innerHTML = `<p class="vacio">Una parte de Métricas falló al dibujarse (${h(e.message || e)}). Ya quedó anotado para el constructor; vuelve a intentarlo en un momento.</p>`;
+    try { await sb.from('mejoras').insert({ texto: 'Métricas no se dibujó en el teléfono: ' + String(e.message || e).slice(0, 300), origen: 'telefono', tipo: 'error', estado: 'nueva', autor: S.usuario.id, negocio: S.negocio }); } catch (x) { }
+  }
+}
+async function vMetricasPintar(m) {
   const verMeta = !S.yo.legado ? S.negocios.some(n => puede('meta', n.id)) : true;
   const [{ data }, { data: aprob }, mm] = await Promise.all([
     sb.from('metricas').select('*').order('fecha', { ascending: false }).limit(60),
@@ -385,6 +430,10 @@ async function vMetricas() {
   const suma = k => todos.reduce((a, x) => a + (Number(x[k]) || 0), 0);
   const gasto = todos.reduce((a, x) => a + ((x.meta || {}).gasto_usd || 0), 0), res = todos.reduce((a, x) => a + ((x.meta || {}).resultados || 0), 0);
   let html = `<h2>${h(nombreNegocio(S.negocio))}</h2>`;
+  { // 2.0.15 · Cómo vamos: lo primero y lo único que hace falta leer (el detalle queda plegado más abajo)
+    const cv = d && d.como_vamos;
+    if (cv) html += `<div class="card como-vamos ${h(cv.semaforo)}" id="m-como"><div class="cv-tit"><span class="semaforo"></span><b>Cómo vamos</b><small class="muted"> · actualizado ${hace((ult[S.negocio] || {}).actualizado)}</small></div>${cv.lineas.map(l => `<p>${h(l)}</p>`).join('')}</div>`;
+  }
   { // 2.0.13: nunca un diagnóstico sin avisar que no se pudo verificar
     const sc = d && d.sin_conexion;
     if (sc) html += `<div class="card sin-conexion"><b>⚠ ${h(sc.texto)}</b><div class="peq">Lo de abajo puede estar desactualizado: no se pudo comprobar hoy. ${h(sc.detalle || '')}</div></div>`;
@@ -417,13 +466,13 @@ async function vMetricas() {
     if (redes.length) html += '<h2>Vistas por red</h2><div class="card">' + redes.map(([r, v]) => `<div class="barra"><span class="n">${h(r)}</span><span class="b" style="width:${Math.round(v.vistas * 60 / max)}%"></span><span>${num(v.vistas)}</span></div>`).join('') + '</div>';
     const mp = d.mejor_publicacion;
     const desglose = x => x.puntaje != null ? `💬 ${num(x.comentarios)} · ♥ ${num(x.me_gusta)} · ↗ ${num(x.compartidos)}` : `${num(x.interacciones)} interacciones`;
-    if (mp && (mp.por_formato || []).length) html += `<h2>Lo mejor de cada formato · 30 días</h2><div class="card">${mp.por_formato.map(x => `<div class="ag-i"><b>Mejor ${h(x.formato.toLowerCase())}</b> · ${h(x.red)} · ${h(x.fecha)}<div class="peq">${h(x.texto.slice(0, 110))}</div><div class="muted peq">${desglose(x)} · entre ${num(x.comparadas)} de su tipo</div></div>`).join('')}
+    if (mp && (mp.por_formato || []).length) html += `<h2>Lo mejor de cada formato · 30 días</h2><div class="card">${mp.por_formato.map(x => `<div class="ag-i"><b>Mejor ${h(String(x.formato || 'publicación').toLowerCase())}</b> · ${h(x.red)} · ${h(x.fecha)}<div class="peq">${h(x.texto.slice(0, 110))}</div><div class="muted peq">${desglose(x)} · entre ${num(x.comparadas)} de su tipo</div></div>`).join('')}
       <details class="peq" style="margin-top:8px"><summary class="muted">Cómo se elige · la mejor de cada red</summary><p class="muted" style="margin:6px 0">${h(mp.criterio)}</p>
         ${(mp.por_red || []).map(x => `<div class="ag-i"><b>${h(x.red)}</b>${x.formato ? ' · ' + h(x.formato) : ''} · ${desglose(x)}<div class="muted">${h(x.texto.slice(0, 90))}</div></div>`).join('')}
         ${(mp.sin_datos || []).length ? `<p class="muted" style="margin:6px 0 0">GoHighLevel no informa interacciones de ${h(mp.sin_datos.join(', '))}: sus comentarios no entran en la comparación.</p>` : ''}</details></div>`;
     else if (mp && mp.sin_detalle) html += `<h2>Lo mejor de cada formato · 30 días</h2><div class="card peq">${h(mp.texto)}</div>`;
     else if (mp) html += `<h2>Mejor publicación · 30 días</h2><div class="card"><div class="peq">${h(mp.texto)}</div><div class="muted peq">${h(mp.red)} · ${h(mp.fecha)} · ${desglose(mp)}</div></div>`;
-    if (d.medicion) html += pintarMedicion(d.medicion);
+    if (d.medicion) { try { html += `<details class="card detalle-med" id="m-detalle"><summary><b>Detalle del crecimiento</b> <span class="muted peq">· embudo, escalera de niveles, barra y criterios (lo analiza Alción)</span></summary>${pintarMedicion(d.medicion)}</details>`; } catch (e) { html += `<p class="muted peq">El detalle no se pudo mostrar (${h(e.message)}).</p>`; } }
     if ((d.sugerencias || []).length) html += `<h2>Optimizaciones sugeridas</h2><div class="card">${d.sugerencias.map(s => `<div style="display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)"><span style="font-size:20px">${{ conectar: '🔗', publicar: '📅', repartir: '⚖️', probar: '🌱', medir: '📊' }[s.tipo] || '💡'}</span><span>${h(s.texto)}</span></div>`).join('')}
       <div class="fila" style="margin-top:10px"><button class="ghost" id="m-sug">Que Alción me ayude con esto</button></div></div>`;
     if (d.vistas_por_publicacion && !d.vistas_por_publicacion.disponible) html += `<details class="peq card"><summary class="muted">¿Y las vistas de cada publicación?</summary><p class="muted" style="margin:6px 0">${h(d.vistas_por_publicacion.por_que)}</p><p class="muted" style="margin:0">${h(d.vistas_por_publicacion.senal)}</p></details>`;
@@ -479,7 +528,8 @@ async function vBandeja() {
         : `${{ lista: '✔️ Orden lista', error: '⚠️ No se pudo', cancelada: '· Cancelaste' }[o.estado]}: ${o.texto.slice(0, 90)}`, n: o.negocio }))]
     .filter(x => x.f).sort((a, b) => new Date(b.f) - new Date(a.f)).slice(0, 30);
   const data = com.data;
-  m.innerHTML = `<h2>Alción te pide (${(ap.data || []).length})</h2>` + ((ap.data || []).map(tarjetaPermiso).join('') || '<p class="vacio">Nada esperando tu sí.</p>')
+  const corr = await correccionesFundador();             // 2.0.15: el fundador las ve y ordena resolver
+  m.innerHTML = corr + `<h2>Alción te pide (${(ap.data || []).length})</h2>` + ((ap.data || []).map(tarjetaPermiso).join('') || '<p class="vacio">Nada esperando tu sí.</p>')
     + (() => {   // 2.0.8: solo los 3 últimos a la vista; el resto, plegado (pedido de Raúl)
       const fila = x => `<div class="peq" style="padding:6px 0;border-bottom:1px solid var(--line)">${h(x.t)}${x.fin ? `<div class="${x.fin.startsWith('⚠') ? 'warn' : x.fin.startsWith('✔') ? 'ok' : 'muted'}">${h(x.fin)}</div>` : ''}<div class="muted">${h(nombreNegocio(x.n))} · ${hace(x.f)}</div></div>`;
       if (!hist.length) return `<h2>Historial</h2><div class="card"><span class="muted">Sin movimientos todavía.</span></div>`;
@@ -492,6 +542,7 @@ async function vBandeja() {
       !puede('aprobar', c.negocio) ? `<div class="muted peq" style="margin-top:6px">Responder es enviar: lo aprueba el administrador.</div>` : `<textarea rows="2" id="r-${h(c.id)}" style="margin-top:8px">${h(c.respuesta_sugerida || '')}</textarea>
       <div class="fila" style="margin-top:6px"><button class="ghost" data-ign="${h(c.id)}">Ignorar</button><button class="btn" data-resp="${h(c.id)}">Aprobar respuesta</button></div>`}</div>`).join('')
     || '<p class="vacio">Todavía no llegan comentarios aquí: la lectura de comentarios de GoHighLevel y Meta es la próxima entrega. Responder siempre pedirá tu aprobación.</p>');
+  activarResolver(vBandeja);
   activarDecisiones();
   document.querySelectorAll('[data-resp]').forEach(b => b.onclick = async () => {
     const t = document.getElementById('r-' + b.dataset.resp).value.trim(); if (!t) return toast('Escribe la respuesta.');
@@ -820,8 +871,10 @@ async function vPlataforma() {
   if (pl.error) { m.innerHTML = `<p class="vacio">No se pudo leer: ${h(pl.error.message)}</p>`; return; }
   const cuentas = pl.data.cuentas || [], nombre = id => (cuentas.find(c => c.id === id) || {}).nombre || '—';
   const abiertas = (me.data || []).filter(x => !['hecha', 'descartada'].includes(x.estado)), hechas = (me.data || []).filter(x => ['hecha', 'descartada'].includes(x.estado));
-  const fila = x => `<div class="mejora"><span class="chip ${x.estado === 'hecha' ? 'ok' : ''}">${h(ESTADO_MEJORA[x.estado] || x.estado)}${x.version ? ' · ' + h(x.version) : ''}</span>
-    <span class="peq muted"> ${h(nombre(x.cuenta))} · ${h(S.yo.correos[x.autor] || x.origen)} · ${hace(x.creada)}</span><div>${h(x.texto.slice(0, 220))}</div></div>`;
+  const fila = x => `<div class="mejora"><span class="chip ${x.estado === 'hecha' ? 'ok' : x.prioridad === 'urgente' ? 'bad' : ''}">${x.prioridad === 'urgente' && x.estado !== 'hecha' ? '⚡ ' : ''}${h(ESTADO_MEJORA[x.estado] || x.estado)}${x.version ? ' · ' + h(x.version) : ''}</span>
+    <span class="peq muted"> ${h(nombre(x.cuenta))} · ${h(S.yo.correos[x.autor] || x.origen)} · ${hace(x.creada)}</span><div>${h(x.texto.slice(0, 220))}</div>
+    ${x.respuesta ? `<div class="peq muted">${mdLigero(x.respuesta.slice(0, 500))}</div>` : ''}
+    ${!['hecha', 'descartada'].includes(x.estado) ? `<div class="fila" style="margin-top:6px"><button class="ghost" data-descartar="${x.id}">No se hará</button><button class="btn" data-resolver="${x.id}">${x.resolver_pedido ? 'Pedido ✓ · otra vez' : 'Resolver ya'}</button></div>` : ''}</div>`;
   m.innerHTML = `<h2>Plataforma</h2><p class="peq muted">Fundadores: ${h((pl.data.fundadores || []).join(', '))} (máximo 3).</p>
     ${cuentas.map(c => `<div class="card"><div class="tit">${h(c.nombre)} <span class="chip ${c.estado === 'activa' ? 'ok' : 'warn'}">${h(c.estado)}</span></div>
       <div class="peq muted">${h(c.tipo)} · plan ${h(c.plan)} · ${c.miembros + c.invitaciones} de ${c.asientos} asientos (${c.invitaciones} invitaciones) · ${c.negocios} negocios</div>
@@ -829,6 +882,31 @@ async function vPlataforma() {
     <h2>Correcciones de todas las cuentas</h2><div class="card">${abiertas.map(fila).join('') || '<span class="muted peq">Nada pendiente.</span>'}
       ${hechas.length ? `<details class="plegado"><summary>Hechas (${hechas.length})</summary>${hechas.map(fila).join('')}</details>` : ''}</div>
     <p class="peq muted">Pagos y suscripciones irán en una web aparte; la estructura (plan, asientos, estado) ya está lista.</p>`;
+  activarResolver(vPlataforma);
+}
+// 2.0.15: «Resolver ya» (fundador): Alción lo vuelve a revisar como urgente y, si es del programa, sube arriba en el buzón del constructor
+function activarResolver(despues) {
+  document.querySelectorAll('[data-resolver]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    const { error } = await sb.rpc('pedir_resolver', { p_id: b.dataset.resolver, p_prioridad: 'urgente' });
+    toast(error ? 'No se pudo: ' + error.message : 'Pedido: Alción lo revisa ya y, si es del programa, va primero al constructor.');
+    despues && despues();
+  });
+  document.querySelectorAll('[data-descartar]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Marcar que no se hará?')) return;
+    const { error } = await sb.rpc('descartar_mejora', { p_id: b.dataset.descartar });
+    toast(error ? 'No se pudo: ' + error.message : 'Marcada como «no se hará».');
+    despues && despues();
+  });
+}
+// 2.0.15: en la Bandeja del fundador, las correcciones que esperan, con su botón
+async function correccionesFundador() {
+  if (S.yo.rol !== 'fundador') return '';
+  const { data } = await sb.from('mejoras').select('*').in('estado', ['nueva', 'recibida', 'en_construccion']).order('creada', { ascending: false }).limit(20);
+  if (!(data || []).length) return '';
+  return `<h2>Correcciones esperando (${data.length})</h2><div class="card">${data.map(x => `<div class="mejora"><span class="chip ${x.prioridad === 'urgente' ? 'bad' : ''}">${x.prioridad === 'urgente' ? '⚡ urgente' : h(ESTADO_MEJORA[x.estado] || x.estado)}</span> <span class="peq muted">${hace(x.creada)}</span>
+    <div>${h(x.texto.slice(0, 160))}</div>${x.respuesta ? `<div class="peq muted">${mdLigero(x.respuesta.slice(0, 300))}</div>` : ''}
+    <div class="fila" style="margin-top:6px"><button class="ghost" data-descartar="${x.id}">No se hará</button><button class="btn" data-resolver="${x.id}">${x.resolver_pedido ? 'Pedido ✓ · otra vez' : 'Resolver ya'}</button></div></div>`).join('')}</div>`;
 }
 
 const ESTADO_MEJORA = { nueva: 'Enviada', recibida: 'Recibida',en_construccion: 'En construcción', hecha: 'Hecha', descartada: 'No se hará' };
@@ -837,7 +915,7 @@ async function listaMejoras() {
   const e = $('#m-lista'); if (!e) return;
   const tarjeta = m => `<div class="mejora"><span class="chip ${m.estado === 'hecha' ? 'ok' : m.estado === 'descartada' ? 'warn' : ''}">${h(ESTADO_MEJORA[m.estado] || m.estado)}${m.version ? ' · ' + h(m.version) : ''}</span>
     <span class="peq muted"> ${h((m.autor && m.autor !== S.usuario.id ? 'Pedida por ' + (S.yo.correos[m.autor] || 'alguien de tu cuenta') : `Pedida por ti (${(NOMBRE_ROL[S.yo.rol] || '').toLowerCase()})`) + ({ telefono: ' desde el teléfono', computadora: ' desde la computadora', alcion: ' a Alción en el chat de un cliente' }[m.origen] || ''))} · ${hace(m.creada)}</span>
-    <div>${h(m.texto.slice(0, 220))}${(m.capturas || []).length ? ` <span class="peq muted">· 📷 ${m.capturas.length}</span>` : ''}</div>${m.respuesta ? `<div class="peq muted">${h(m.respuesta)}</div>` : ''}</div>`;
+    <div>${h(m.texto.slice(0, 220))}${(m.capturas || []).length ? ` <span class="peq muted">· 📷 ${m.capturas.length}</span>` : ''}</div>${m.respuesta ? `<div class="peq muted">${mdLigero(m.respuesta)}</div>` : ''}</div>`;
   // 2.0.8: a la vista solo lo que está en camino; lo hecho o descartado queda plegado
   const cerrada = m => ['hecha', 'descartada'].includes(m.estado);
   const abiertas = (data || []).filter(m => !cerrada(m)), cerradas = (data || []).filter(cerrada);
@@ -874,24 +952,31 @@ async function pedirPermisoAvisos() {
   } catch (e) { }
 }
 let idAviso = 1;
-function avisar(titulo, cuerpo) {
+const AVISOS = {};                         // 2.0.15: clave de la tarea → id del aviso, para quitarlo al resolverse
+function avisar(titulo, cuerpo, clave) {
   try {
-    if (P.LocalNotifications) return P.LocalNotifications.schedule({ notifications: [{ id: idAviso++, title: titulo, body: cuerpo }] });
+    if (P.LocalNotifications) { const id = idAviso++; if (clave) AVISOS[clave] = id; return P.LocalNotifications.schedule({ notifications: [{ id, title: titulo, body: cuerpo }] }); }
     if (window.Notification && Notification.permission === 'granted') return new Notification(titulo, { body: cuerpo });
   } catch (e) { }
   toast(titulo + ': ' + cuerpo);
 }
+function quitarAviso(clave) {
+  const id = AVISOS[clave]; if (!id) return; delete AVISOS[clave];
+  try { if (P.LocalNotifications) P.LocalNotifications.cancel({ notifications: [{ id }] }); } catch (e) { }
+}
 function escucharCambios() {
   if (S.canal) return;
   S.canal = sb.channel('cge')
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'resultados' }, p => { avisar('Alción terminó', `${p.new.titulo} · valídalo`); refrescar(); })
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'aprobaciones' }, p => { avisar(`Alción pide tu sí · ${nombreNegocio(p.new.negocio)}`, p.new.que_hace || p.new.titulo); refrescar(); })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'resultados' }, p => { avisar('Alción terminó', `${p.new.titulo} · valídalo`, 'r' + p.new.id); refrescar(); })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'resultados' }, p => { if (p.new.estado !== 'por_aprobar') quitarAviso('r' + p.new.id); })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'aprobaciones' }, p => { if (p.new.estado !== 'esperando') quitarAviso('a' + p.new.id); refrescar(); })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'aprobaciones' }, p => { avisar(`Alción pide tu sí · ${nombreNegocio(p.new.negocio)}`, p.new.que_hace || p.new.titulo, 'a' + p.new.id); refrescar(); })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'altas' }, async p => {
       if (!['lista', 'error'].includes(p.new.estado)) return;
       avisar(p.new.estado === 'lista' ? 'Cliente creado' : 'No se pudo crear el cliente', p.new.respuesta || '');
       if (p.new.estado === 'lista') { await cargarNegocios(); if (p.new.negocio) { S.negocio = p.new.negocio; localStorage.setItem('negocio', S.negocio); $('#negocio').value = S.negocio; mostrar('ordenes'); } }
     })
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'mejoras' }, p => { if (p.new.estado === 'hecha') avisar('Mejora lista', `${p.new.texto.slice(0, 80)}${p.new.version ? ' · versión ' + p.new.version : ''}`); if (S.vista === 'ajustes') listaMejoras(); })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'mejoras' }, p => { if (S.yo.rol === 'fundador' && p.new.prioridad === 'urgente' && p.old.prioridad !== 'urgente') avisar('Corrección urgente', p.new.texto.slice(0, 90)); if (p.new.estado === 'hecha') avisar('Mejora lista', `${p.new.texto.slice(0, 80)}${p.new.version ? ' · versión ' + p.new.version : ''}`); if (S.vista === 'ajustes') listaMejoras(); })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'propuestas' }, p => { avisar(`Nueva propuesta · ${nombreNegocio(p.new.negocio)}`, p.new.titulo); refrescar(); })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'equipos' }, () => estadoLaptop())
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'ordenes' }, p => {
