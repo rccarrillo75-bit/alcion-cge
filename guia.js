@@ -2,7 +2,7 @@
 // «Bienvenida»: recorrido completo la primera vez que alguien abre la app.
 // «Novedades»: al llegar una versión con cosas nuevas, 2 a 5 pasos de «toca aquí, mira allá».
 // REGLA DEL CONSTRUCTOR: cada versión con algo visible nuevo agrega aquí sus pasos (GUIA.novedades['x.y.z']).
-const GUIA_VERSION = '2.0.13';
+const GUIA_VERSION = '2.0.14';
 const GUIA = {
   bienvenida: [
     { titulo: 'Te doy la bienvenida', texto: 'Esta app es tu <b>control remoto</b>. Alción, tu directora de crecimiento, trabaja en la laptop: investiga, crea y programa el contenido de tus negocios. Te muestro todo en un minuto.' },
@@ -12,7 +12,7 @@ const GUIA = {
     { v: 'inicio', sel: '#laptop', titulo: 'Estado de la laptop', texto: 'Aquí ves si la laptop está lista o trabajando. Debajo, la batería y el uso de tu plan de Claude, con la hora del dato.' },
     { v: 'inicio', sel: 'nav [data-v="ordenes"]', titulo: 'Órdenes', texto: 'En qué va cada pedido. Si espera, te dice por qué (prioridad, sesión de Claude, batería) y puedes adelantarlo con «Hacer ahora».' },
     { v: 'inicio', sel: 'nav [data-v="bandeja"]', titulo: 'Bandeja', texto: 'Lo que Alción te pide aprobar (publicar, gastar, enviar) y el historial. Cada pieza se aprueba sola: Me gusta, Cambiar o No.' },
-    { v: 'inicio', sel: 'nav [data-v="metricas"]', titulo: 'Métricas', texto: 'Crecimiento, alcance, comentarios, conversaciones, la mejor publicación y optimizaciones sugeridas.' },
+    { v: 'inicio', sel: 'nav [data-v="metricas"]', titulo: 'Métricas', texto: 'Crecimiento, el embudo de la semana, la escalera de niveles de cada formato, la barra de crecimiento y optimizaciones sugeridas.' },
     { v: 'inicio', sel: 'nav [data-v="capturar"]', titulo: 'Material', texto: 'Sube fotos y videos para un cliente. También desde cualquier app: Compartir → «Alción».' },
     { v: 'inicio', sel: '#b-ajustes', titulo: 'Ajustes ⚙', texto: 'Mejoras de la app, contraseña, cómo funciona y estos recorridos para verlos otra vez.' },
     { titulo: 'Tú decides', texto: 'Nada se publica, gasta ni envía sin tu sí. Las claves de las herramientas viven solo en la laptop, nunca en el teléfono.' },
@@ -52,6 +52,13 @@ const GUIA = {
       { v: 'metricas', sel: '#vista', titulo: 'Paso 3 · Publicaciones nativas y empuje', texto: 'Ahora cuentan también las publicaciones hechas directo en Facebook e Instagram, y ves qué día el algoritmo empujó. Si GoHighLevel no responde, arriba lo dice en grande.' },
       { v: 'bandeja', sel: '#vista', titulo: 'Paso 4 · Revisor del día', texto: 'Cada noche (21:00) un revisor comprueba que lo «listo» esté de verdad: si no, lo reabre y te deja una línea 🔎 aquí. También limpia versiones viejas de lo ya publicado.' },
       { v: 'ajustes', sel: '#a-presupuesto', titulo: 'Paso 5 · Presupuesto de investigación', texto: 'Cuánto lleva gastado cada cliente este mes en Tavily y Apify, frente al tope del plan.' },
+    ],
+    '2.0.14': [
+      { v: 'metricas', sel: '#m-embudo', titulo: 'Paso 1 · El embudo decide el formato', texto: 'Reels para atraer gente nueva, carruseles para mantener e historias para convertir. Aquí ves cuántas piezas de cada parte hubo esta semana y qué falta.' },
+      { v: 'metricas', sel: '#m-escalera', titulo: 'Paso 2 · Escalera de niveles', texto: 'Una línea por formato: en qué nivel va y su récord. Tócala para ver el camino de pieza en pieza y qué cambio la hizo subir. Si una tanda no supera el récord, no se baja: se prueba otro ángulo.' },
+      { v: 'metricas', sel: '#m-barra', titulo: 'Paso 3 · Barra de crecimiento', texto: 'Cada criterio frente al mes anterior, cada formato con el suyo: ↑ subió, ↓ bajó. Cuantas más barras arriba, mejor va el negocio.' },
+      { v: 'metricas', sel: '#m-criterios', titulo: 'Paso 4 · Criterios y «sin dato»', texto: 'Hook, retención, guardados, texto leído, llamado a la acción e historias. Si una red no da un dato, lo dice y explica cómo conseguirlo: nunca se inventa.' },
+      { titulo: 'Paso 5 · Ficha de cada pieza y pruebas A/B', texto: 'Alción guarda una ficha de cada pieza (hook, copy, llamado) y la evalúa antes de mostrártela: nada sale «en automático». Cada 15 días te propone una prueba A/B de un video, cambiando una sola cosa.' },
     ],
   },
 };

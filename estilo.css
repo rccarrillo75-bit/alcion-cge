@@ -158,3 +158,8 @@ details.agenda>summary::-webkit-details-marker{display:none}
 .permiso-op{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line);font-size:15px}
 .permiso-op input{width:22px;height:22px;margin-top:2px;flex:none}
 .lista-clientes button div{font-weight:400}
+/* 2.0.14 · embudo y escalera de niveles */
+.kpis.emb{grid-template-columns:repeat(3,1fr)}
+details.esc{padding:8px 0;border-bottom:1px solid var(--line)}
+details.esc summary{cursor:pointer;list-style:none}
+.esc-n{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;border-radius:50%;background:linear-gradient(135deg,var(--acc),var(--acc2));color:#06201c;font-weight:700;margin-right:6px}

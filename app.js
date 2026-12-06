@@ -423,6 +423,7 @@ async function vMetricas() {
         ${(mp.sin_datos || []).length ? `<p class="muted" style="margin:6px 0 0">GoHighLevel no informa interacciones de ${h(mp.sin_datos.join(', '))}: sus comentarios no entran en la comparación.</p>` : ''}</details></div>`;
     else if (mp && mp.sin_detalle) html += `<h2>Lo mejor de cada formato · 30 días</h2><div class="card peq">${h(mp.texto)}</div>`;
     else if (mp) html += `<h2>Mejor publicación · 30 días</h2><div class="card"><div class="peq">${h(mp.texto)}</div><div class="muted peq">${h(mp.red)} · ${h(mp.fecha)} · ${desglose(mp)}</div></div>`;
+    if (d.medicion) html += pintarMedicion(d.medicion);
     if ((d.sugerencias || []).length) html += `<h2>Optimizaciones sugeridas</h2><div class="card">${d.sugerencias.map(s => `<div style="display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)"><span style="font-size:20px">${{ conectar: '🔗', publicar: '📅', repartir: '⚖️', probar: '🌱', medir: '📊' }[s.tipo] || '💡'}</span><span>${h(s.texto)}</span></div>`).join('')}
       <div class="fila" style="margin-top:10px"><button class="ghost" id="m-sug">Que Alción me ayude con esto</button></div></div>`;
     if (d.vistas_por_publicacion && !d.vistas_por_publicacion.disponible) html += `<details class="peq card"><summary class="muted">¿Y las vistas de cada publicación?</summary><p class="muted" style="margin:6px 0">${h(d.vistas_por_publicacion.por_que)}</p><p class="muted" style="margin:0">${h(d.vistas_por_publicacion.senal)}</p></details>`;
@@ -653,6 +654,33 @@ function vAjustes() {
   if ($('#a-usuarios')) $('#a-usuarios').onclick = () => mostrar('usuarios');
   if ($('#a-presupuesto')) pintarPresupuesto();
   $('#a-salir').onclick = async () => { await sb.auth.signOut(); location.reload(); };
+}
+
+// ---------- 2.0.14: embudo, escalera de niveles, barra de crecimiento y criterios (nada se inventa: «sin dato») ----------
+function pintarMedicion(md) {
+  const NF = { reel: 'Reels', carrusel: 'Carruseles', imagen: 'Imágenes', historia: 'Historias', texto: 'Textos' };
+  const OBJ = { atraer: '🧲 Atraer', mantener: '🤝 Mantener', convertir: '💬 Convertir' };
+  const val = v => v == null ? '—' : (Math.abs(v) >= 100 ? num(Math.round(v)) : String(Math.round(v * 10) / 10).replace('.', ','));
+  const e = md.embudo || { cuenta: {} };
+  let x = `<h2>Embudo de la semana</h2><div class="card" id="m-embudo"><div class="kpis emb">${['atraer', 'mantener', 'convertir'].map(o =>
+    `<div class="kpi"><span>${OBJ[o]}</span><b class="${(e.cuenta || {})[o] ? '' : 'warn'}">${(e.cuenta || {})[o] || 0}</b><span>${h(((e.embudo || {})[o] || {}).formato || '')}</span></div>`).join('')}</div>
+    <p class="peq" style="margin:8px 0 0">${h(e.texto || '')}</p></div>`;
+  x += `<h2>Escalera de niveles</h2><div class="card" id="m-escalera">${(md.escalera || []).map(s => `<details class="esc"><summary><span class="esc-n">${s.nivel || '–'}</span> ${h(s.linea)}</summary>
+    ${(s.camino || []).length ? s.camino.slice().reverse().map(c => `<div class="ag-i"><b>Nivel ${c.nivel}</b> · ${h(c.fecha)} · ${h(c.red || '')}<div class="peq">${c.enlace ? `<a href="${h(c.enlace)}" target="_blank">${h(c.texto)}</a>` : h(c.texto)}</div><div class="muted peq">Subió por: ${h(c.por_que || '')} · puntaje ${val(c.puntaje)}</div></div>`).join('') : '<div class="muted peq">Todavía sin camino.</div>'}
+    ${(s.intentos || []).map(i => `<div class="muted peq">↺ ${h(i.fecha)}: ${h(i.resultado)}</div>`).join('')}</details>`).join('')}
+    <details class="peq" style="margin-top:6px"><summary class="muted">Cómo se sube</summary><p class="muted" style="margin:6px 0">Nivel 1: la mejor de su formato en 30 días. Alción crea una tanda de 3 o 4 piezas inspiradas en ella, cambiando una sola cosa. A los 7 a 10 días, si la mejor de la tanda supera al récord, se sube; si no, se prueba otro ángulo y no se baja. ${h(md.puntaje || '')}</p></details></div>`;
+  const b = md.barra || { lineas: [] };
+  x += `<h2>Barra de crecimiento</h2><div class="card" id="m-barra"><p class="peq" style="margin:0 0 6px"><b class="ok">${b.arriba || 0} ↑</b> · <b class="bad">${b.abajo || 0} ↓</b> · ${h(b.texto || '')}</p>
+    ${(b.lineas || []).map(l => `<div class="ag-i peq"><b class="${l.flecha === '↑' ? 'ok' : l.flecha === '↓' ? 'bad' : 'muted'}">${l.flecha}</b> ${h(NF[l.formato] || l.formato)} · ${h(l.nombre)}: <b>${val(l.actual)}</b> <span class="muted">(antes ${val(l.anterior)}${l.cambio_pct != null ? `, ${l.cambio_pct > 0 ? '+' : ''}${val(l.cambio_pct)} %` : ''}${l.nota ? ' · ' + h(l.nota) : ''})</span></div>`).join('') || '<div class="muted peq">Sin dos meses de datos todavía.</div>'}</div>`;
+  if ((md.empuja || []).length) x += `<div class="card peq">🚀 <b>El algoritmo empuja</b>: ${md.empuja.map(p => `«${h(p.texto)}» (${num(p.vistas)} vistas)`).join(' · ')}. Repetir y variar ese tipo de pieza.</div>`;
+  if ((md.aprendizajes || []).length) x += `<h2>Lo que aprendimos</h2><div class="card">${md.aprendizajes.map(a => `<div class="ag-i peq">💡 ${h(a.texto)}</div>`).join('')}</div>`;
+  const fi = md.fichas || {};
+  x += `<h2>Criterios por formato</h2><div class="card" id="m-criterios"><p class="muted peq" style="margin:0 0 6px">${h(md.regla || '')} Fichas: ${fi.con_ficha_30d || 0} de ${fi.piezas_30d || 0} piezas de 30 días${fi.en_automatico ? ` · <span class="warn">${fi.en_automatico} en automático</span>` : ''}.</p>
+    ${(md.criterios || []).map(c => `<details class="peq"><summary><b>${h(c.nombre)}</b> · ${OBJ[c.objetivo] || ''} · ${c.piezas_30d} piezas</summary>
+      ${c.criterios.map(k => `<div class="ag-i">${h(k.nombre)}: ${k.sin_dato ? `<span class="warn">sin dato</span><div class="muted">${h(k.como_conseguirlo || '')}</div>` : `<b>${val(k.valor)}</b> <span class="muted">promedio · ${h(k.fuente)}</span>`}</div>`).join('')}</details>`).join('')}
+    ${(md.fuentes || []).length ? `<details class="peq"><summary class="muted">De dónde sale cada dato</summary>${md.fuentes.map(f => `<div class="ag-i"><b>${h(f.fuente)}</b> · ${h(f.estado)}${f.da ? `<div class="muted">Da: ${h(f.da)}</div>` : ''}${f.no_da ? `<div class="muted">No da: ${h(f.no_da)}</div>` : ''}</div>`).join('')}</details>` : ''}
+    ${md.ab ? `<p class="muted peq" style="margin:8px 0 0">🧪 ${h(md.ab.texto)}${md.ab.ultima_propuesta ? ' Última propuesta: ' + h(md.ab.ultima_propuesta.slice(0, 10)) + '.' : ''}</p>` : ''}</div>`;
+  return x;
 }
 
 // ---------- 2.0.13: presupuesto de investigación por cliente (Tavily 1.000 créditos y Apify USD 5 al mes) ----------
