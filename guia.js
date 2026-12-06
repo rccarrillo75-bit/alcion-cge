@@ -2,7 +2,7 @@
 // «Bienvenida»: recorrido completo la primera vez que alguien abre la app.
 // «Novedades»: al llegar una versión con cosas nuevas, 2 a 5 pasos de «toca aquí, mira allá».
 // REGLA DEL CONSTRUCTOR: cada versión con algo visible nuevo agrega aquí sus pasos (GUIA.novedades['x.y.z']).
-const GUIA_VERSION = '2.0.17';
+const GUIA_VERSION = '2.0.18';
 const GUIA = {
   bienvenida: [
     { titulo: 'Te doy la bienvenida', texto: 'Esta app es tu <b>control remoto</b>. Alción, tu directora de crecimiento, trabaja en la laptop: investiga, crea y programa el contenido de tus negocios. Te muestro todo en un minuto.' },
@@ -73,6 +73,11 @@ const GUIA = {
     ],
     '2.0.17': [
       { v: 'ordenes', sel: '#o-lista', titulo: 'Sin parpadeos', texto: 'Mientras Alción trabaja ves tres puntitos suaves y el paso en que va. La pantalla ya no se borra y redibuja: lo que tenías abierto sigue abierto y lo que escribes no se pierde.' },
+    ],
+    '2.0.18': [
+      { v: 'hoy', sel: '#i-espera', titulo: 'Paso 1 · Miniatura a la vista', texto: 'En «Alción propone», si la idea trae miniatura o boceto, la ves en la tarjeta antes de dar «Me gusta». Si todavía es solo una idea, la tarjeta te lo dice.' },
+      { v: 'ordenes', sel: '#o-lista', titulo: 'Paso 2 · Cada tema con su memoria', texto: 'Alción recuerda cada tema por separado: con «↩ Responder» sigue donde quedó, con un resumen de lo hecho, y gasta mucho menos de tu plan por orden.' },
+      { v: 'ajustes', sel: '#a-uso', titulo: 'Paso 3 · Cuánto gasta cada orden', texto: 'En Ajustes ves el promedio de uso por orden de esta semana frente a la anterior.' },
     ],
   },
 };

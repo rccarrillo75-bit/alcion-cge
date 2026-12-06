@@ -251,7 +251,7 @@ async function pintarInicio() {
   const ocVis = (oc.data || []).filter(o => !esResolutor(o));
   if (ocVis.length) html += '<h2>Trabajando y en cola</h2>' + ocVis.map(tarjetaOrden).join('');
   html += '<h2>Para validar</h2>' + ((rs.data || []).length ? (await Promise.all(rs.data.map(tarjetaResultado))).join('') : '<p class="vacio">Nada por validar. Cuando Alción termine algo, aparece aquí con su vista previa.</p>');
-  if ((pr.data || []).length) html += `<h2>Alción propone · tú decides</h2><p class="muted peq">«Me gusta» la convierte en encargo para producir; no publica nada.</p>` + pr.data.map(tarjetaPropuesta).join('');
+  if ((pr.data || []).length) html += `<h2>Alción propone · tú decides</h2><p class="muted peq">«Me gusta» la convierte en encargo para producir; no publica nada.</p>` + (await Promise.all(pr.data.map(tarjetaPropuesta))).join('');
   html += `<div class="fila" style="margin-top:14px"><button class="ghost" id="i-ajustes">Ajustes de la app</button></div>`;
   if (!$('#i-espera')) return;               // cambiaste de pantalla mientras cargaba
   $('#i-espera').innerHTML = html;
@@ -277,13 +277,19 @@ function tarjetaOrden(o) {
     ${o.estado === 'en_cola' && !o.urgente ? `<div class="fila" style="margin-top:8px"><button class="ghost" data-cancelar="${o.id}">Cancelar</button><button class="btn" data-ahora="${o.id}">Hacer ahora</button></div>` : ''}</div>`;
 }
 
-function tarjetaPropuesta(p) {
-  return `<div class="card"><div class="tit">${h(p.titulo)}</div>
+// 2.0.18 (Raúl: «no me muestra la miniatura»): si la propuesta trae miniatura o boceto, se ve antes de decidir.
+async function tarjetaPropuesta(p) {
+  let img = '';
+  if (p.imagen) {
+    try { const { data } = await sb.storage.from('vistas').createSignedUrl(p.imagen, 3600); if (data && data.signedUrl) img = `<img class="media" src="${h(data.signedUrl)}" alt="Miniatura de ${h(p.titulo)}" style="margin-top:8px">`; } catch (e) { }
+  }
+  return `<div class="card"><div class="tit">${h(p.titulo)}</div>${img}
     <div class="muted peq">${h([p.formato, p.red, p.fecha_sugerida].filter(Boolean).join(' · '))}</div>
     ${p.gancho ? `<div style="margin-top:6px">«${h(p.gancho)}»</div>` : ''}
     ${p.idea ? `<div class="peq" style="margin-top:4px">${h(p.idea)}</div>` : ''}
     ${p.efemeride ? `<div class="muted peq">🎄 ${h(p.efemeride)}</div>` : ''}
     ${p.por_que ? `<div class="muted peq">Por qué: ${h(p.por_que)}</div>` : ''}
+    ${img ? '' : '<div class="muted peq">Es una idea: todavía no tiene imagen. Con «Me gusta», Alción la produce y te la muestra en «Para validar».</div>'}
     ${!puede('ordenar', p.negocio) ? '' : `<div class="fila" style="margin-top:8px"><button class="ghost" data-prop="${h(p.id)}" data-d="no">No</button><button class="ghost" data-prop="${h(p.id)}" data-d="cambiar">Cambiar</button><button class="btn" data-prop="${h(p.id)}" data-d="me_gusta">Me gusta</button></div>`}</div>`;
 }
 
@@ -684,6 +690,16 @@ async function dictar(caja, btn) {
 }
 
 // ---------- Ajustes ----------
+// 2.0.18: promedio de tokens leídos por orden (7 días frente a la semana anterior), medido en la laptop.
+function milesTok(n) { return n == null ? '—' : n >= 1e6 ? (n / 1e6).toLocaleString('es', { maximumFractionDigits: 1 }) + ' M' : Math.round(n / 1000).toLocaleString('es') + ' mil'; }
+function usoPorOrden(u) {
+  if (!u || u.promedio_7d == null) return '<span class="muted">Se mide cuando la laptop haga órdenes esta semana.</span>';
+  const c = u.cambio_pct;
+  return `Esta semana: <b>${milesTok(u.promedio_7d)}</b> por orden (${u.ordenes_7d} órdenes)` +
+    (u.promedio_semana_anterior != null ? ` · semana anterior: ${milesTok(u.promedio_semana_anterior)} (${u.ordenes_semana_anterior})` : '') +
+    (c != null ? ` · <span class="${c <= 0 ? 'ok' : 'warn'}">${c > 0 ? '+' : ''}${c} %</span>` : '') +
+    '<div class="muted" style="margin-top:4px">Es lo que Alción lee de tu plan de Claude en cada orden. Menos es mejor, con la misma calidad.</div>';
+}
 function vAjustes() {
   $('#vista').innerHTML = `<h2>Correcciones y cambios de la app</h2><div class="card">
       <p class="peq muted" style="margin-top:0">Ideas, cambios o errores de esta app o de CGE (no de un cliente). Llegan directo al constructor, que las aprueba y las convierte en una versión nueva. Aquí ves en qué va cada una.</p>
@@ -694,6 +710,7 @@ function vAjustes() {
     ${esAdmin() ? `<h2>Usuarios</h2><div class="card"><p class="peq muted" style="margin-top:0">Invita a tu equipo (por ejemplo, tu Community Manager), elige qué negocios ve y qué puede hacer. Quién pidió, quién vio y quién aprobó queda registrado.</p>
       ${S.yo.legado ? '<p class="peq warn">Falta activar los usuarios en la nube (migración 2.0.13). Cuando esté, este botón funciona.</p>' : ''}
       <div class="fila"><button class="btn" id="a-usuarios"${S.yo.legado ? ' disabled' : ''}>Usuarios y permisos</button></div></div>` : ''}
+    ${esAdmin() ? `<h2>Uso de Alción por orden</h2><div class="card peq" id="a-uso">${usoPorOrden((S.equipo && S.equipo.uso || {}).por_orden)}</div>` : ''}
     ${esAdmin() ? `<h2>Presupuesto de investigación</h2><div class="card" id="a-presupuesto"><span class="muted peq">Cargando…</span></div>` : ''}
     <h2>Recorridos</h2><div class="card"><p class="peq muted" style="margin-top:0">Te muestro la app paso a paso: toca aquí, mira allá.</p>
       <div class="fila"><button class="ghost" id="g-ver">Recorrido completo</button><button class="ghost" id="g-nov">Novedades de esta versión</button></div></div>
