@@ -238,6 +238,9 @@ async function vInicio() {
   const m = $('#vista');
   m.innerHTML = cajaOrden() + '<div id="i-espera"><p class="vacio">Cargando…</p></div>';
   activarOrden(vInicio);
+  await pintarInicio();
+}
+async function pintarInicio() {
   const [ap, rs, oc, pr] = await Promise.all([
     sb.from('aprobaciones').select('*').eq('estado', 'esperando').order('creada', { ascending: false }),
     sb.from('resultados').select('*').eq('estado', 'por_aprobar').order('creado', { ascending: false }).limit(20),
@@ -270,7 +273,7 @@ function tarjetaOrden(o) {
       : (S.laptopViva ? 'Recibida: la laptop la ordena por prioridad en segundos' : 'Espera a que prendas la laptop');
   return `<div class="card hilo-card" style="--c:${colorHilo(o.hilo || o.id)}">${o.titulo ? `<div class="hilo-tit">${estrellas(o.etapa || 0)}<span>${h(o.titulo)}</span></div>` : ''}<div class="tit">${h(o.texto.slice(0, 220))}</div>
     <div class="muted peq">${h(nombreNegocio(o.negocio))} · ${o.tipo === 'produccion' ? 'producción' : o.tipo === 'rapida' ? 'consulta rápida' : ''}${o.urgente ? ' · urgente' : ''} · ${hace(o.creada)}</div>
-    <div class="peq" style="margin-top:6px">${estado}</div>
+    <div class="peq" style="margin-top:6px">${o.estado === 'en_curso' ? '<span class="pensando"><i></i><i></i><i></i></span> ' : ''}${estado}</div>
     ${o.estado === 'en_cola' && !o.urgente ? `<div class="fila" style="margin-top:8px"><button class="ghost" data-cancelar="${o.id}">Cancelar</button><button class="btn" data-ahora="${o.id}">Hacer ahora</button></div>` : ''}</div>`;
 }
 
@@ -366,7 +369,13 @@ function activarDecisiones() {
 
 // ---------- Órdenes (conversación por negocio) ----------
 async function vOrdenes() {
-  const m = $('#vista'); m.innerHTML = cajaOrden() + '<div id="o-lista"></div>'; activarOrden(vOrdenes);
+  const m = $('#vista'); m.innerHTML = cajaOrden() + '<div id="o-lista"><p class="vacio">Cargando…</p></div>'; activarOrden(vOrdenes);
+  await pintarOrdenes();
+}
+// 2.0.17 (Raúl: «titila mientras piensa, parece un error»): al refrescar solo se reemplaza la lista, ya cargada,
+// y los temas abiertos siguen abiertos. Antes se borraba y redibujaba toda la pantalla cada 8 segundos.
+async function pintarOrdenes() {
+  const yaAbiertos = new Set([...document.querySelectorAll('#o-lista details.hilo[open]')].map(d => d.dataset.k));
   const { data } = await sb.from('ordenes').select('*').eq('negocio', S.negocio).order('creada', { ascending: false }).limit(30);
   if (!$('#o-lista')) return;
   // 2.0.9: las órdenes de un mismo tema van juntas, con su título, su color y sus estrellas
@@ -378,7 +387,7 @@ async function vOrdenes() {
   const vistos = o => (o.vista_por || []).filter(u => u !== o.creado_por).length;
   const burbuja = o => `<div class="burbuja-yo">${o.origen === 'voz' ? '🎙 ' : ''}${h(o.texto)}<div class="muted peq">${hace(o.creada)}${quien(o) ? ' · ' + h(quien(o)) : ''}${vistos(o) ? ` · visto por ${vistos(o)}` : ''}</div></div>
     <div class="burbuja-al">${o.estado === 'lista' || o.estado === 'error' ? `<div class="respuesta">${mdLigero(o.respuesta)}</div>`
-      : `<span class="muted">${o.estado === 'nueva' ? 'Recibida…' : o.estado === 'en_cola' ? '⏸ En cola: ' + h(o.motivo || '') : o.estado === 'cancelada' ? 'Cancelada' : h(o.paso || 'Alción trabaja…')}</span>
+      : `<span class="muted">${o.estado === 'nueva' ? 'Recibida…' : o.estado === 'en_cola' ? '⏸ En cola: ' + h(o.motivo || '') : o.estado === 'cancelada' ? 'Cancelada' : `<span class="pensando"><i></i><i></i><i></i></span> ${h(o.paso || 'Alción está pensando')}`}</span>
          ${['nueva', 'en_cola'].includes(o.estado) ? `<div class="fila" style="margin-top:8px"><button class="ghost" data-cancelar="${o.id}">Cancelar</button>${o.urgente ? '' : `<button class="btn" data-ahora="${o.id}">Hacer ahora</button>`}</div>` : ''}`}</div>`;
   // 2.0.11: cada tema cerrado como un chat (título, estrellas, en qué va); al tocarlo se despliega la conversación
   // 2.0.12 (pedido de Raúl): arriba lo que falta; abajo, en «Listo», lo que cerró el circuito (✦✦✦: programado, o
@@ -393,7 +402,7 @@ async function vOrdenes() {
     const etapa = Math.max(...os.map(o => Math.max(o.etapa || 0, o.estado === 'lista' ? 1 : 0)));
     const ult = os[0], vivo = ['nueva', 'en_cola', 'en_curso'].includes(ult.estado);
     const enQue = vivo ? (ult.estado === 'en_curso' ? 'Alción trabaja' : 'En cola') : ['Recibida', 'Entendida', 'Aprobada · falta programar', 'Programada'][etapa];
-    return `<details class="hilo" style="--c:${colorHilo(k)}" ${vivo ? 'open' : ''}><summary class="hilo-tit">${estrellas(etapa)}<span>${h(titulo)}</span><small class="muted">${h(enQue)} · ${hace(ult.creada)}${os.length > 1 ? ` · ${os.length} mensajes` : ''}</small></summary>
+    return `<details class="hilo" data-k="${h(k)}" style="--c:${colorHilo(k)}" ${vivo || yaAbiertos.has(String(k)) ? 'open' : ''}><summary class="hilo-tit">${estrellas(etapa)}<span>${h(titulo)}</span><small class="muted">${h(enQue)} · ${hace(ult.creada)}${os.length > 1 ? ` · ${os.length} mensajes` : ''}</small></summary>
       ${os.slice().reverse().map(burbuja).join('')}
       ${puede('ordenar') ? `<div class="fila acciones-hilo"><button class="ghost" data-responder-hilo="${h(k)}" data-tit="${h(titulo)}">↩ Responder</button><button class="ghost" data-rapido="que" data-hilo="${h(k)}" data-tit="${h(titulo)}">¿Qué pasó?</button><button class="ghost" data-rapido="termina" data-hilo="${h(k)}" data-tit="${h(titulo)}">Termínalo</button></div>` : ''}</details>`;
   }).join('');
@@ -1013,7 +1022,7 @@ function escucharCambios() {
       refrescar();
     }).subscribe();
 }
-let tRefresco; function refrescar() { clearTimeout(tRefresco); tRefresco = setTimeout(() => { insignia(); if (['inicio', 'ordenes', 'bandeja'].includes(S.vista)) mostrar(S.vista); }, 600); }
+let tRefresco; function refrescar() { clearTimeout(tRefresco); tRefresco = setTimeout(() => { insignia(); if (S.guiando) return; if (S.vista === 'ordenes' && $('#o-lista')) pintarOrdenes(); else if (S.vista === 'inicio' && $('#i-espera')) pintarInicio(); else if (S.vista === 'bandeja') mostrar(S.vista); }, 600); }
 async function insignia() {
   const { count } = await sb.from('aprobaciones').select('id', { count: 'exact', head: true }).eq('estado', 'esperando');
   const b = document.querySelector('nav button[data-v=bandeja]');

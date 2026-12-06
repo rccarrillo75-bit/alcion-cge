@@ -2,7 +2,7 @@
 // «Bienvenida»: recorrido completo la primera vez que alguien abre la app.
 // «Novedades»: al llegar una versión con cosas nuevas, 2 a 5 pasos de «toca aquí, mira allá».
 // REGLA DEL CONSTRUCTOR: cada versión con algo visible nuevo agrega aquí sus pasos (GUIA.novedades['x.y.z']).
-const GUIA_VERSION = '2.0.16';
+const GUIA_VERSION = '2.0.17';
 const GUIA = {
   bienvenida: [
     { titulo: 'Te doy la bienvenida', texto: 'Esta app es tu <b>control remoto</b>. Alción, tu directora de crecimiento, trabaja en la laptop: investiga, crea y programa el contenido de tus negocios. Te muestro todo en un minuto.' },
@@ -70,6 +70,9 @@ const GUIA = {
     '2.0.16': [
       { v: 'ordenes', sel: '#o-lista', titulo: 'Ver en Drive', texto: 'Cuando apruebas una pieza, Alción la guarda en la carpeta del cliente y te deja el botón «Ver en Drive ↗» en su respuesta.' },
       { titulo: '«Resolver ya» funciona siempre', texto: 'Antes solo llegaba el primer pedido. Ahora cada toque llega a la laptop, igual que «datos frescos» en Métricas y el revisor de cada noche. Y si alguien olvida su contraseña, la cambia solo desde la entrada.' },
+    ],
+    '2.0.17': [
+      { v: 'ordenes', sel: '#o-lista', titulo: 'Sin parpadeos', texto: 'Mientras Alción trabaja ves tres puntitos suaves y el paso en que va. La pantalla ya no se borra y redibuja: lo que tenías abierto sigue abierto y lo que escribes no se pierde.' },
     ],
   },
 };
