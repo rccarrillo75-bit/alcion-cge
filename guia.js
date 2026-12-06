@@ -2,7 +2,7 @@
 // «Bienvenida»: recorrido completo la primera vez que alguien abre la app.
 // «Novedades»: al llegar una versión con cosas nuevas, 2 a 5 pasos de «toca aquí, mira allá».
 // REGLA DEL CONSTRUCTOR: cada versión con algo visible nuevo agrega aquí sus pasos (GUIA.novedades['x.y.z']).
-const GUIA_VERSION = '2.0.20';
+const GUIA_VERSION = '2.0.21';
 const GUIA = {
   bienvenida: [
     { titulo: 'Te doy la bienvenida', texto: 'Esta app es tu <b>control remoto</b>. Alción, tu directora de crecimiento, trabaja en la laptop: investiga, crea y programa el contenido de tus negocios. Te muestro todo en un minuto.' },
@@ -82,10 +82,16 @@ const GUIA = {
     '2.0.19': [
       { v: 'metricas', sel: '#m-afuera', titulo: 'Paso 1 · Afuera', texto: 'En Métricas, «Afuera» trae lo que Alción encontró de la competencia, lo que buscan las personas, las tendencias y tu lugar, convertido en criterios de crecimiento.' },
       { titulo: 'Paso 2 · Lunes y jueves', texto: 'El análisis se repite solo los lunes y los jueves. Cada cliente nuevo arranca con su análisis base, después del alta.' },
-      { v: 'ordenes', sel: '#o-lista', titulo: 'Paso 3 · Primero la base', texto: 'Sin análisis base no se crea contenido ni se cambian publicaciones: esas órdenes esperan y siguen solas cuando la base esté.' },
+      { v: 'ordenes', sel: '#o-lista', titulo: 'Paso 3 · Primero la base', texto: 'El análisis base va primero en la cola. Mientras falta, el contenido igual sale, marcado con fiabilidad baja.' },
     ],
     '2.0.20': [
       { v: 'metricas', sel: '#m-afuera', titulo: 'Los mejores videos de la competencia', texto: 'En «Afuera», lo primero son los mejores videos de cada competidor: hook, primeros 3 segundos, duración, tema, música, momentos de retención y lo que dice la gente en los comentarios. De ahí salen los criterios de tu contenido.' },
+    ],
+    '2.0.21': [
+      { v: 'inicio', sel: '#i-espera', titulo: 'Paso 1 · Hoy por cliente', texto: 'Hoy muestra una franja por cliente, con su color fijo y cuántas cosas tiene: para validar, pidiendo tu sí o trabajando. La barra de color de cada tarjeta es el cliente. Toca la franja para plegarla.' },
+      { v: 'inicio', sel: '#i-espera', titulo: 'Paso 2 · Solo lo que necesita algo de ti', texto: 'Lo aprobado que espera turno ya no te pide nada: vive en Órdenes con su rótulo «Aprobado · en cola · sigue a las…». Un tema con ✦✦✦ está completo y sale de Hoy.' },
+      { v: 'ordenes', sel: '#o-lista', titulo: 'Paso 3 · Títulos al día y temas que se cierran solos', texto: 'El título de cada tema dice cómo va AHORA. Cuando se cumple, se cierra; si hay un paso siguiente, nace una tarea nueva. Lo pospuesto se cierra y vuelve solo el día que dijiste. Lo que se hace por fuera (en el chat de Claude) también se cierra solo, con la prueba.' },
+      { titulo: 'Paso 4 · Avisos que llevan al lugar exacto', texto: 'Al tocar un aviso, Alción abre la pantalla, el cliente y la tarjeta exacta. Si ya se resolvió, te dice «Esto ya quedó listo».' },
     ],
   },
 };
