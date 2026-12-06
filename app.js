@@ -33,6 +33,33 @@ $('#f-entrar').onsubmit = async e => {
   $('#entrar').hidden = true; abrir(data.user);
 };
 
+// ---------- 2.0.16: ¿olvidaste tu contraseña? (sin pasar por nadie) ----------
+$('#b-olvide').onclick = async () => {
+  const err = $('#e-entrar'); err.className = 'bad'; err.textContent = '';
+  const correo = ($('#correo').value || prompt('Escribe tu correo:') || '').trim().toLowerCase();
+  if (!correo) return;
+  const { error } = await sb.auth.resetPasswordForEmail(correo, { redirectTo: WEB });
+  err.className = error ? 'bad' : 'ok';
+  err.textContent = error ? 'No se pudo enviar: ' + error.message
+    : 'Te enviamos un correo. Ábrelo en este mismo teléfono y toca el enlace: aquí podrás elegir tu contraseña nueva.';
+};
+// El enlace del correo vuelve a la app con #type=recovery: se abre la sesión y se pide la contraseña nueva
+(async () => {
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (p.get('type') !== 'recovery' || !p.get('access_token')) return;
+  const { error } = await sb.auth.setSession({ access_token: p.get('access_token'), refresh_token: p.get('refresh_token') || '' });
+  history.replaceState(null, '', location.pathname);
+  if (error) { $('#e-entrar').textContent = 'El enlace venció o ya se usó: pide otro con «¿Olvidaste tu contraseña?».'; return; }
+  $('#f-entrar').hidden = true; $('#f-invitacion').hidden = true; $('#b-invitacion').hidden = true; $('#f-nueva').hidden = false;
+})();
+$('#f-nueva').onsubmit = async e => {
+  e.preventDefault(); const err = $('#e-nueva'); err.textContent = '';
+  if ($('#n-clave').value !== $('#n-clave2').value) { err.textContent = 'Las dos contraseñas no son iguales.'; return; }
+  const { data, error } = await sb.auth.updateUser({ password: $('#n-clave').value });
+  if (error) { err.textContent = 'No se pudo guardar: ' + error.message; return; }
+  $('#entrar').hidden = true; abrir(data.user);
+};
+
 // ---------- 2.0.13: tengo invitación (alta cerrada: solo con el correo y el código que dio el administrador) ----------
 $('#b-invitacion').onclick = () => { $('#f-invitacion').hidden = !$('#f-invitacion').hidden; $('#f-entrar').hidden = !$('#f-invitacion').hidden; };
 $('#f-invitacion').onsubmit = async e => {
@@ -397,7 +424,8 @@ async function vOrdenes() {
 const esResolutor = o => String(o.titulo || '').startsWith('Resolutor · ');
 // 2.0.15: negritas y listas simples en las respuestas (antes se veían los ** sin formato)
 function mdLigero(t) {
-  return h(t).replace(/\*\*([^*\n]{1,200})\*\*/g, '<b>$1</b>').replace(/(^|\n)[-•] /g, '$1• ').replace(/`([^`\n]{1,120})`/g, '<code>$1</code>');
+  return h(t).replace(/\*\*([^*\n]{1,200})\*\*/g, '<b>$1</b>').replace(/(^|\n)[-•] /g, '$1• ').replace(/`([^`\n]{1,120})`/g, '<code>$1</code>')
+    .replace(/(https:\/\/(?:drive|docs)\.google\.com\/[^\s<&]+)/g, '<a href="$1" target="_blank" rel="noopener" style="color:var(--acc)">Ver en Drive ↗</a>');
 }
 
 // ---------- Métricas ----------

@@ -26,6 +26,14 @@
     <input id="clave" type="password" autocomplete="current-password" placeholder="Contraseña" required>
     <button class="btn">Entrar</button>
     <p id="e-entrar" class="bad"></p>
+    <button type="button" class="ghost peq" id="b-olvide" style="border:0;background:none;color:var(--acc);padding:4px">¿Olvidaste tu contraseña?</button>
+  </form>
+  <form id="f-nueva" hidden>
+    <p class="muted peq" style="margin:4px 0 8px">Elige tu contraseña nueva.</p>
+    <input id="n-clave" type="password" autocomplete="new-password" placeholder="Contraseña nueva (mínimo 10)" required minlength="10">
+    <input id="n-clave2" type="password" autocomplete="new-password" placeholder="Repite la contraseña" required minlength="10">
+    <button class="btn">Guardar y entrar</button>
+    <p id="e-nueva" class="bad"></p>
   </form>
   <button type="button" class="ghost" id="b-invitacion" style="width:100%;max-width:340px;margin-top:4px">Tengo invitación</button>
   <form id="f-invitacion" hidden>

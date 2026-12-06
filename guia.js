@@ -2,7 +2,7 @@
 // «Bienvenida»: recorrido completo la primera vez que alguien abre la app.
 // «Novedades»: al llegar una versión con cosas nuevas, 2 a 5 pasos de «toca aquí, mira allá».
 // REGLA DEL CONSTRUCTOR: cada versión con algo visible nuevo agrega aquí sus pasos (GUIA.novedades['x.y.z']).
-const GUIA_VERSION = '2.0.15';
+const GUIA_VERSION = '2.0.16';
 const GUIA = {
   bienvenida: [
     { titulo: 'Te doy la bienvenida', texto: 'Esta app es tu <b>control remoto</b>. Alción, tu directora de crecimiento, trabaja en la laptop: investiga, crea y programa el contenido de tus negocios. Te muestro todo en un minuto.' },
@@ -66,6 +66,10 @@ const GUIA = {
       { v: 'ordenes', sel: '#o-enviar', titulo: 'Paso 3 · Enviar, siempre en su lugar', texto: 'El botón de enviar quedó fijo debajo del micrófono. Arriba ves a quién le hablas y en qué tema.' },
       { v: 'bandeja', sel: '#vista', titulo: 'Paso 4 · Menos preguntas', texto: 'Leer y verificar ya no piden tu sí, y un sí para publicar vale para toda esa tarea. Si algo no se puede (como la encuesta de una historia), Alción hace lo posible y te dice cómo completarlo.' },
       { titulo: 'Paso 5 · Correcciones que se resuelven solas', texto: 'Cada corrección que mandes la revisa primero Alción: si es interna, la resuelve; si es del programa, te da una salida para mientras tanto y la pasa al constructor. Si eres fundador, en Bandeja tienes «Resolver ya».' },
+    ],
+    '2.0.16': [
+      { v: 'ordenes', sel: '#o-lista', titulo: 'Ver en Drive', texto: 'Cuando apruebas una pieza, Alción la guarda en la carpeta del cliente y te deja el botón «Ver en Drive ↗» en su respuesta.' },
+      { titulo: '«Resolver ya» funciona siempre', texto: 'Antes solo llegaba el primer pedido. Ahora cada toque llega a la laptop, igual que «datos frescos» en Métricas y el revisor de cada noche. Y si alguien olvida su contraseña, la cambia solo desde la entrada.' },
     ],
   },
 };
