@@ -481,6 +481,11 @@ async function vMetricasPintar(m) {
     const sc = d && d.sin_conexion;
     if (sc) html += `<div class="card sin-conexion"><b>⚠ ${h(sc.texto)}</b><div class="peq">Lo de abajo puede estar desactualizado: no se pudo comprobar hoy. ${h(sc.detalle || '')}</div></div>`;
   }
+  { // 2.0.19 · Afuera: análisis externo (base y rondas de lunes y jueves). Sin base no se crea contenido.
+    const ae = d && d.analisis_externo;
+    if (ae && !ae.base) html += `<div class="card sin-conexion" id="m-afuera"><b>🔎 Afuera: falta el análisis base</b><div class="peq">Primero se estudia la competencia, lo que buscan las personas, las tendencias y el lugar. Mientras tanto no se crea contenido ni se cambian publicaciones${ae.encargado ? ': ya está encargado en la laptop' : ''}.</div></div>`;
+    else if (ae && ae.base) html += `<details class="card" id="m-afuera"><summary><b>🔎 Afuera</b> <small class="muted">· ${ae.tipo === 'base' ? 'análisis base' : 'ronda'} ${hace(ae.ultimo)} · lunes y jueves</small> <span class="ag-ver">Ver ▾</span></summary><div class="peq" style="white-space:pre-wrap;margin-top:8px">${mdLigero(ae.texto || '')}</div></details>`;
+  }
   { // 2.0.11 · Agenda: programado y por programar, cerrada; se abre al tocarla
     const ag = (d && d.agenda) || {}, pp = porProgramar(S.negocio);
     const fecha = f => new Date(f.length > 10 ? f + 'Z' : f + 'T12:00:00Z').toLocaleString('es', { weekday: 'short', day: 'numeric', month: 'short', hour: f.length > 10 ? '2-digit' : undefined, minute: f.length > 10 ? '2-digit' : undefined });

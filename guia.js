@@ -2,7 +2,7 @@
 // «Bienvenida»: recorrido completo la primera vez que alguien abre la app.
 // «Novedades»: al llegar una versión con cosas nuevas, 2 a 5 pasos de «toca aquí, mira allá».
 // REGLA DEL CONSTRUCTOR: cada versión con algo visible nuevo agrega aquí sus pasos (GUIA.novedades['x.y.z']).
-const GUIA_VERSION = '2.0.18';
+const GUIA_VERSION = '2.0.19';
 const GUIA = {
   bienvenida: [
     { titulo: 'Te doy la bienvenida', texto: 'Esta app es tu <b>control remoto</b>. Alción, tu directora de crecimiento, trabaja en la laptop: investiga, crea y programa el contenido de tus negocios. Te muestro todo en un minuto.' },
@@ -78,6 +78,11 @@ const GUIA = {
       { v: 'hoy', sel: '#i-espera', titulo: 'Paso 1 · Miniatura a la vista', texto: 'En «Alción propone», si la idea trae miniatura o boceto, la ves en la tarjeta antes de dar «Me gusta». Si todavía es solo una idea, la tarjeta te lo dice.' },
       { v: 'ordenes', sel: '#o-lista', titulo: 'Paso 2 · Cada tema con su memoria', texto: 'Alción recuerda cada tema por separado: con «↩ Responder» sigue donde quedó, con un resumen de lo hecho, y gasta mucho menos de tu plan por orden.' },
       { v: 'ajustes', sel: '#a-uso', titulo: 'Paso 3 · Cuánto gasta cada orden', texto: 'En Ajustes ves el promedio de uso por orden de esta semana frente a la anterior.' },
+    ],
+    '2.0.19': [
+      { v: 'metricas', sel: '#m-afuera', titulo: 'Paso 1 · Afuera', texto: 'En Métricas, «Afuera» trae lo que Alción encontró de la competencia, lo que buscan las personas, las tendencias y tu lugar, convertido en criterios de crecimiento.' },
+      { titulo: 'Paso 2 · Lunes y jueves', texto: 'El análisis se repite solo los lunes y los jueves. Cada cliente nuevo arranca con su análisis base, después del alta.' },
+      { v: 'ordenes', sel: '#o-lista', titulo: 'Paso 3 · Primero la base', texto: 'Sin análisis base no se crea contenido ni se cambian publicaciones: esas órdenes esperan y siguen solas cuando la base esté.' },
     ],
   },
 };
