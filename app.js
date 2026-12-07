@@ -386,7 +386,7 @@ function tarjetaPermiso(a) {
   return `<div class="card permiso" data-dest="a${h(a.id)}"><div class="peq muted">${h(nombreNegocio(a.negocio))} · ${hace(a.creada)}</div>
     <div class="tit" style="margin-top:2px">${h(a.que_hace || a.titulo)}</div>
     <div class="peq"><span class="warn">Pide tu sí porque es:</span> ${h(a.categoria || '')}</div>
-    ${explica ? `<div style="margin-top:8px;white-space:pre-wrap;font-size:16px;line-height:1.5">${h(explica)}</div>` : ''}
+    ${explica ? `<details style="margin-top:8px"><summary>Ver qué va a hacer y por qué</summary><div style="margin-top:6px;white-space:pre-wrap;font-size:16px;line-height:1.5">${h(explica)}</div></details>` : ''}
     ${cmd ? `<details class="peq" style="margin-top:6px"><summary class="muted">Ver el comando técnico</summary><div style="white-space:pre-wrap;word-break:break-all;margin-top:6px">${h(cmd).slice(0, 1200)}</div></details>` : ''}
     <div class="fila" style="margin-top:10px"><button class="ghost" data-permiso="${a.id}" data-si="0">No</button><button class="ghost" data-responder="${a.id}">Responder</button><button class="btn" data-permiso="${a.id}" data-si="1">Sí</button></div></div>`;
 }
@@ -413,7 +413,7 @@ async function vistaArchivos(archivos) {
 
 async function tarjetaResultado(r) {
   return `<div class="card" data-dest="r${h(r.id)}"><div class="tit">${h(r.titulo)}</div><div class="muted peq">${h(nombreNegocio(r.negocio))} · ${h(r.tipo)} · ${hace(r.creado)}</div>
-    ${r.detalle ? `<div class="peq" style="margin-top:6px;white-space:pre-wrap">${h(r.detalle)}</div>` : ''}
+    ${r.detalle ? `<div style="margin-top:8px;white-space:pre-wrap;font-size:16px;line-height:1.55;max-height:60vh;overflow:auto">${h(r.detalle)}</div>` : ''}
     ${await vistaArchivos(r.archivos)}
     ${puede('aprobar', r.negocio)
       ? `<div class="fila" style="margin-top:8px"><button class="ghost" data-res="${r.id}" data-d="no">No</button><button class="ghost" data-res="${r.id}" data-d="cambiar">Cambiar</button><button class="btn" data-res="${r.id}" data-d="me_gusta">Me gusta</button></div>`
@@ -684,7 +684,10 @@ async function vBandeja() {
   const data = com.data;
   const corr = await correccionesFundador();             // 2.0.15: el fundador las ve y ordena resolver
   const caja = $('#b-lista'); if (!caja) return;
-  pintarSin(caja, corr + `<h2>Alción te pide (${(ap.data || []).length})</h2>` + ((ap.data || []).map(tarjetaPermiso).join('') || '<p class="vacio">Nada esperando tu sí.</p>')
+  // 2.0.33 (Raúl: «las 12 correcciones arriba y lo que me pide abajo está al revés»): primero lo que espera tu sí;
+  // las correcciones de la app (para el constructor) van plegadas más abajo
+  const corrPlegadas = corr ? `<details class="plegado" style="margin-top:14px"><summary>Correcciones de la app para el constructor (toca para ver)</summary>${corr}</details>` : '';
+  pintarSin(caja, `<h2>Alción te pide (${(ap.data || []).length})</h2>` + ((ap.data || []).map(tarjetaPermiso).join('') || '<p class="vacio">Nada esperando tu sí.</p>') + corrPlegadas
     + (() => {   // 2.0.8: solo los 3 últimos a la vista; el resto, plegado (pedido de Raúl)
       const fila = x => `<div class="peq" style="padding:6px 0;border-bottom:1px solid var(--line)">${h(x.t)}${x.dest ? ` <button class="ghost chico" data-ir='${h(JSON.stringify(x.dest))}'>Arreglarlo ›</button>` : ''}${x.fin ? `<div class="${x.fin.startsWith('⚠') ? 'warn' : x.fin.startsWith('✔') ? 'ok' : 'muted'}">${h(x.fin)}</div>` : ''}<div class="muted">${h(nombreNegocio(x.n))} · ${hace(x.f)}</div></div>`;
       if (!hist.length) return `<h2>Historial</h2><div class="card"><span class="muted">Sin movimientos todavía.</span></div>`;
