@@ -11,7 +11,7 @@ const $ = s => document.querySelector(s);
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const S = { negocios: [], negocio: localStorage.getItem('negocio') || '', vista: 'inicio', usuario: null, canal: null, porVoz: false };
 
-function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove('on'), 3200); }
+function toast(t) { try { Sonidos.por(t); } catch (e) { } const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove('on'), 3200); }
 function hace(f) {
   if (!f) return ''; const s = (Date.now() - new Date(f).getTime()) / 1000;
   if (s < 60) return 'hace un momento'; if (s < 3600) return `hace ${Math.round(s / 60)} min`;
@@ -772,7 +772,7 @@ function vAjustes() {
     <h2>Cuenta</h2><div class="card"><div class="peq muted">Sesión: ${h(S.usuario.email)}</div>
     <input id="a-clave" type="password" placeholder="Contraseña nueva (mínimo 10 caracteres)" style="margin-top:10px">
     <div class="fila" style="margin-top:8px"><button class="btn" id="a-cambiar">Cambiar contraseña</button></div></div>
-    <div class="card"><div class="fila"><button class="ghost" id="a-avisos">Probar aviso</button><button class="ghost" id="a-salir">Salir</button></div></div>
+    <div class="card"><div class="fila"><button class="ghost" id="a-avisos">Probar aviso</button><button class="ghost" id="a-sonido">Sonidos: ${Sonidos.activo() ? 'sí' : 'no'}</button><button class="ghost" id="a-salir">Salir</button></div></div>
     <h2>Cómo funciona</h2><div class="card peq">
       <p style="margin-top:0">Esta app es tu <b>control remoto</b>: Alción no vive en el teléfono. Tus órdenes viajan a la nube y la <b>laptop</b> las recoge y las hace con Alción. Luego te devuelve el resultado aquí.</p>
       <p>No necesitas tener Claude abierto en el teléfono. Sí necesitas la laptop prendida con CGE abierto (o en la bandeja). Si está apagada, tus órdenes esperan y se hacen al prenderla.</p>
@@ -783,6 +783,7 @@ function vAjustes() {
     const c = $('#a-clave').value; if (c.length < 10) return toast('Mínimo 10 caracteres.');
     const { error } = await sb.auth.updateUser({ password: c }); toast(error ? error.message : 'Contraseña cambiada.'); $('#a-clave').value = '';
   };
+  $('#a-sonido').onclick = e => { Sonidos.poner(!Sonidos.activo()); e.target.textContent = 'Sonidos: ' + (Sonidos.activo() ? 'sí' : 'no'); };
   $('#a-avisos').onclick = () => avisar('CGE', 'Así te llegarán los avisos de Alción.');
   $('#g-ver').onclick = () => Guia.correr(GUIA.bienvenida, mostrar, 'Recorrido');
   $('#g-nov').onclick = async () => { const v = await versionApp(); Guia.correr(GUIA.novedades[v] || GUIA.novedades[GUIA_VERSION], mostrar, 'Novedades ' + v); };
@@ -865,15 +866,19 @@ async function vUsuarios() {
   const m = $('#vista');
   if (!esAdmin() || S.yo.legado) { m.innerHTML = '<p class="vacio">Solo el administrador de la cuenta gestiona usuarios.</p>'; return; }
   m.innerHTML = '<p class="vacio">Cargando usuarios…</p>';
-  const [mi, inv, mn, cu, au] = await Promise.all([
+  const [mi, inv, mn, cu, au, vie] = await Promise.all([
     sb.from('miembros').select('id,user_id,correo,rol,estado,cuenta,creado').eq('cuenta', S.yo.cuenta).order('creado'),
     sb.from('invitaciones').select('*').eq('cuenta', S.yo.cuenta).is('usada', null).is('anulada', null).order('creada', { ascending: false }),
     sb.from('miembro_negocios').select('*'),
     sb.from('cuentas').select('*').eq('id', S.yo.cuenta).maybeSingle(),
-    sb.from('auditoria').select('*').eq('cuenta', S.yo.cuenta).order('cuando', { ascending: false }).limit(20)]);
+    sb.from('auditoria').select('*').eq('cuenta', S.yo.cuenta).order('cuando', { ascending: false }).limit(20),
+    sb.from('invitaciones').select('*').eq('cuenta', S.yo.cuenta).is('usada', null).order('creada', { ascending: false }).limit(30)]);
   const cuenta = cu.data || {};
   const gente = (mi.data || []).filter(x => x.rol !== 'taller');
   const pend = (inv.data || []).filter(i => new Date(i.vence) > new Date());
+  const activosCorreo = new Set((mi.data || []).filter(x => x.estado === 'activo').map(x => (x.correo || '').toLowerCase()));
+  const vistos = new Set(pend.map(i => i.correo.toLowerCase()));
+  const vencidas = (vie.data || []).filter(i => { const c = i.correo.toLowerCase(); if (vistos.has(c) || activosCorreo.has(c)) return false; vistos.add(c); return true; }).slice(0, 8);
   const permisosDe = id => (mn.data || []).filter(x => x.miembro === id);
   const usados = gente.filter(g => g.estado === 'activo').length + pend.length;
   const etiquetas = ps => ps.map(p => (PERMISOS.find(x => x[0] === p) || [p, p])[1]).join(' · ') || 'solo ver';
@@ -890,6 +895,9 @@ async function vUsuarios() {
       <div class="peq muted">${h(NOMBRE_ROL[i.rol])} · vence ${new Date(i.vence).toLocaleDateString('es', { day: 'numeric', month: 'short' })}${i.rol === 'colaborador' ? ' · ' + h(i.negocios.map(nombreNegocio).join(', ')) : ''}</div>
       <div class="peq" style="margin-top:6px">Código: <b style="letter-spacing:.15em">${h(i.codigo)}</b></div>
       <div class="fila" style="margin-top:8px"><button class="ghost" data-i-anular="${i.id}">Anular</button><button class="btn" data-i-compartir="${i.id}">Enviar de nuevo</button></div></div>`).join('')}` : ''}
+    ${vencidas.length ? `<h2>Invitaciones vencidas o anuladas</h2>${vencidas.map(i => `<div class="card"><div class="tit">${h(i.correo)}</div>
+      <div class="peq muted">${h(NOMBRE_ROL[i.rol] || i.rol)} · ${i.anulada ? 'anulada' : 'venció'} el ${new Date(i.anulada || i.vence).toLocaleDateString('es', { day: 'numeric', month: 'short' })}${i.rol === 'colaborador' ? ' · ' + h((i.negocios || []).map(nombreNegocio).join(', ')) : ''}</div>
+      <div class="fila" style="margin-top:8px"><button class="btn" data-i-reinvitar="${i.id}">Volver a invitar (código nuevo)</button></div></div>`).join('')}` : ''}
     <h2>Quién hizo qué</h2><div class="card">${(au.data || []).map(a => `<div class="peq" style="padding:5px 0;border-bottom:1px solid var(--line)">${h(a.quien_correo || 'la laptop')} ${h(a.que)}${a.sobre ? ' · ' + h(a.sobre.includes('@') ? a.sobre : nombreNegocio(a.sobre)) : ''}${a.detalle && a.detalle.titulo ? ` «${h(a.detalle.titulo.slice(0, 70))}»` : ''}<div class="muted">${hace(a.cuando)}</div></div>`).join('') || '<span class="muted peq">Sin movimientos todavía.</span>'}</div>
     <div class="fila" style="margin-top:12px"><button class="ghost" id="u-volver">← Ajustes</button></div>`;
   $('#u-volver').onclick = () => mostrar('ajustes');
@@ -909,6 +917,13 @@ async function vUsuarios() {
   document.querySelectorAll('[data-i-anular]').forEach(b => b.onclick = async () => {
     if (!confirm('¿Anular la invitación? El código deja de servir.')) return;
     const { error } = await sb.rpc('anular_invitacion', { p_id: b.dataset.iAnular }); toast(error ? error.message : 'Invitación anulada.'); vUsuarios();
+  });
+  document.querySelectorAll('[data-i-reinvitar]').forEach(b => b.onclick = async () => {
+    const i = vencidas.find(x => x.id === b.dataset.iReinvitar); b.disabled = true;
+    const { data, error } = await sb.rpc('invitar', { p_correo: i.correo, p_cuenta: S.yo.cuenta, p_rol: i.rol, p_negocios: i.negocios || [], p_permisos: i.permisos || [] });
+    b.disabled = false; if (error) return toast(error.message);
+    if (data && data.ya_tenia_usuario) { toast(`${i.correo} ya tenía acceso a Alción: quedó agregado a tu cuenta.`); return vUsuarios(); }
+    compartirInvitacion(cuenta, i.correo, data.codigo, i.rol); vUsuarios();
   });
   document.querySelectorAll('[data-i-compartir]').forEach(b => b.onclick = () => {
     const i = pend.find(x => x.id === b.dataset.iCompartir); compartirInvitacion(cuenta, i.correo, i.codigo, i.rol);
@@ -1062,7 +1077,7 @@ async function iniciarGuia() {
 // ---------- Avisos (en vivo) ----------
 async function pedirPermisoAvisos() {
   try {
-    if (P.LocalNotifications) await P.LocalNotifications.requestPermissions();
+    if (P.LocalNotifications) { await P.LocalNotifications.requestPermissions(); try { await P.LocalNotifications.createChannel({ id: 'alcion-galactico', name: 'Avisos de Alción', description: 'Sonido galáctico de Alción', importance: 4, sound: 'alcion_aviso.wav', vibration: true }); } catch (e) { } }
     else if (window.Notification && Notification.permission === 'default') await Notification.requestPermission();
   } catch (e) { }
 }
@@ -1070,8 +1085,9 @@ let idAviso = 1;
 const AVISOS = {};                         // 2.0.15: clave de la tarea → id del aviso, para quitarlo al resolverse
 // 2.0.21: todo aviso lleva su destino {vista, negocio, id}: al tocarlo se abre esa vista, ese cliente y esa tarjeta.
 function avisar(titulo, cuerpo, clave, destino) {
+  try { Sonidos.sonar(/no se pudo|error|fall/i.test(titulo) ? 'negativo' : (/lista|creado|aprobad/i.test(titulo) ? 'positivo' : 'aviso')); } catch (e) { }
   try {
-    if (P.LocalNotifications) { const id = idAviso++; if (clave) AVISOS[clave] = id; return P.LocalNotifications.schedule({ notifications: [{ id, title: titulo, body: cuerpo, extra: { destino: destino || null } }] }); }
+    if (P.LocalNotifications) { const id = idAviso++; if (clave) AVISOS[clave] = id; return P.LocalNotifications.schedule({ notifications: [{ id, channelId: 'alcion-galactico', title: titulo, body: cuerpo, extra: { destino: destino || null } }] }); }
     if (window.Notification && Notification.permission === 'granted') { const n = new Notification(titulo, { body: cuerpo }); n.onclick = () => { window.focus(); irA(destino); n.close(); }; return n; }
   } catch (e) { }
   toast(titulo + ': ' + cuerpo);
