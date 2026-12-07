@@ -381,11 +381,13 @@ async function tarjetaPropuesta(p) {
 }
 
 function tarjetaPermiso(a) {
-  const cmd = a.detalle || '';
+  // 2.0.32 (Raúl): «más detalles» = qué va a pasar y qué afecta, en palabras; el comando técnico queda aparte
+  const partes = String(a.detalle || '').split('\n---COMANDO---\n'), explica = partes.length > 1 ? partes[0] : '', cmd = partes.length > 1 ? partes[1] : partes[0];
   return `<div class="card permiso" data-dest="a${h(a.id)}"><div class="peq muted">${h(nombreNegocio(a.negocio))} · ${hace(a.creada)}</div>
     <div class="tit" style="margin-top:2px">${h(a.que_hace || a.titulo)}</div>
     <div class="peq"><span class="warn">Pide tu sí porque es:</span> ${h(a.categoria || '')}</div>
-    ${cmd ? `<details class="peq" style="margin-top:6px"><summary class="muted">Ver exactamente qué va a hacer</summary><div style="white-space:pre-wrap;word-break:break-all;margin-top:6px">${h(cmd).slice(0, 1200)}</div></details>` : ''}
+    ${explica ? `<div style="margin-top:8px;white-space:pre-wrap;font-size:16px;line-height:1.5">${h(explica)}</div>` : ''}
+    ${cmd ? `<details class="peq" style="margin-top:6px"><summary class="muted">Ver el comando técnico</summary><div style="white-space:pre-wrap;word-break:break-all;margin-top:6px">${h(cmd).slice(0, 1200)}</div></details>` : ''}
     <div class="fila" style="margin-top:10px"><button class="ghost" data-permiso="${a.id}" data-si="0">No</button><button class="ghost" data-responder="${a.id}">Responder</button><button class="btn" data-permiso="${a.id}" data-si="1">Sí</button></div></div>`;
 }
 
@@ -469,7 +471,10 @@ async function vOrdenes() {
 // y los temas abiertos siguen abiertos. Antes se borraba y redibujaba toda la pantalla cada 8 segundos.
 async function pintarOrdenes() {
   const yaAbiertos = new Set([...document.querySelectorAll('#o-lista details.hilo[open]')].map(d => d.dataset.k));
-  const { data } = await sb.from('ordenes').select('*').eq('negocio', S.negocio).order('creada', { ascending: false }).limit(30);
+  // 2.0.32 (Raúl): lo que espera validación se ve y se decide dentro de su tema, no solo en Hoy
+  const [{ data }, { data: porValidar }] = await Promise.all([
+    sb.from('ordenes').select('*').eq('negocio', S.negocio).order('creada', { ascending: false }).limit(30),
+    sb.from('resultados').select('id,titulo,orden_id').eq('negocio', S.negocio).eq('estado', 'por_aprobar').limit(40)]);
   if (!$('#o-lista')) return;
   // 2.0.9: las órdenes de un mismo tema van juntas, con su título, su color y sus estrellas
   const grupos = new Map();
@@ -497,11 +502,21 @@ async function pintarOrdenes() {
     const enQue = vivo ? (ult.estado === 'en_curso' ? 'Alción trabaja' : 'En cola') : ['Recibida', 'Entendida', 'Aprobada · falta programar', 'Programada'][etapa];
     return `<details class="hilo" data-k="${h(k)}" data-dest="o${h(k)}" style="--c:${colorNeg(S.negocio)}" ${vivo || yaAbiertos.has(String(k)) ? 'open' : ''}><summary class="hilo-tit">${estrellas(etapa)}<span>${h(titulo)}</span><small class="muted">${h(enQue)} · ${hace(ult.creada)}${os.length > 1 ? ` · ${os.length} mensajes` : ''}</small></summary>
       ${os.slice().reverse().map(burbuja).join('')}
+      ${(porValidar || []).filter(r => os.some(o => o.id === r.orden_id)).map(r => `<div class="card" style="border:1px solid var(--warn,#e6b84c);margin-top:10px"><b>Espera tu validación:</b> ${h(r.titulo || '')}<div class="fila" style="margin-top:8px"><button class="ghost" data-rv="${r.id}" data-d="no">No</button><button class="ghost" data-rv="${r.id}" data-d="cambiar">Cambiar</button><button class="btn" data-rv="${r.id}" data-d="me_gusta">Me gusta</button></div></div>`).join('')}
       ${puede('ordenar') ? `<div class="fila acciones-hilo"><button class="ghost" data-responder-hilo="${h(k)}" data-tit="${h(titulo)}">↩ Responder</button><button class="ghost" data-rapido="que" data-hilo="${h(k)}" data-tit="${h(titulo)}">¿Qué pasó?</button><button class="ghost" data-rapido="termina" data-hilo="${h(k)}" data-tit="${h(titulo)}">Termínalo</button></div>` : ''}</details>`;
   }).join('');
   pintarSin($('#o-lista'), `<p class="muted peq" style="margin:4px 2px 8px">✦ entendido · ✦✦ hecho y aprobado · ✦✦✦ programado o terminado</p>`
     + (abiertos.length ? pintar(abiertos) : (entradas.length ? '<p class="vacio">Nada pendiente: todo está listo.</p>' : '<p class="vacio">Todavía no hay órdenes para este negocio.</p>'))
     + (listos.length ? `<h2 style="margin-top:22px">✔ Listo (${listos.length})</h2><div class="listos">${pintar(listos)}</div>` : ''));
+  document.querySelectorAll('[data-rv]').forEach(b => b.onclick = async e => {
+    e.preventDefault();
+    let comentario = null;
+    if (b.dataset.d === 'cambiar') { comentario = prompt('¿Qué cambio quieres? Alción lo corrige en este tema.'); if (!comentario) return; }
+    const { error } = await sb.from('resultados').update({ estado: b.dataset.d, comentario, decidido: new Date().toISOString() }).eq('id', b.dataset.rv).eq('estado', 'por_aprobar');
+    if (error) return toast(error.message);
+    toast({ me_gusta: 'Aprobado. Nada se publica sin tu sí aparte.', cambiar: 'Alción lo corrige y te avisa.', no: 'Descartado.' }[b.dataset.d]);
+    vOrdenes();
+  });
   document.querySelectorAll('[data-responder-hilo]').forEach(b => b.onclick = e => {
     e.preventDefault();
     S.respondiendo = { hilo: b.dataset.responderHilo, titulo: b.dataset.tit, negocio: S.negocio };
