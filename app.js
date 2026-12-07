@@ -123,8 +123,8 @@ async function abrir(usuario) {
 }
 
 async function cargarNegocios() {
-  let { data, error } = await sb.from('negocios').select('id,nombre,color').order('orden');
-  if (error) ({ data } = await sb.from('negocios').select('id,nombre').order('orden'));   // nube sin cge_221
+  let { data, error } = await sb.from('negocios').select('id,nombre,color,fases').order('orden');
+  if (error) ({ data } = await sb.from('negocios').select('id,nombre,color').order('orden'));   // nube sin cge_221
   S.negocios = data || [];
   if (!S.negocios.find(n => n.id === S.negocio)) S.negocio = (S.negocios[0] || {}).id || '';
   $('#negocio').innerHTML = (S.negocios.map(n => `<option value="${h(n.id)}">${h(n.nombre)}</option>`).join('') || '<option value="">Sin negocios todavía</option>')
@@ -257,6 +257,8 @@ function colorNeg(id) {
   const i = S.negocios.findIndex(n => n.id === id), n = S.negocios[i];
   return (n && /^#[0-9a-f]{6}$/i.test(n.color || '') && n.color) || PALETA[Math.max(0, i) % PALETA.length];
 }
+const NOM_FASE = { 1: 'guiones', 2: 'creativos', 3: 'libre', 4: 'autonomía con muestra' };
+function rotuloFase(n) { const v = Object.values((n && n.fases) || {}).map(Number).filter(Boolean); const f = v.length ? Math.min(...v) : 1; return `Fase ${f} · ${NOM_FASE[f] || ''}`; }
 const INFO_BARRA = 'Barra de color = cliente. ✦ entendido · ✦✦ hecho y aprobado, falta programar · ✦✦✦ completo (sale de Hoy).';
 async function pintarInicio() {
   const [ap, rs, oc, pr] = await Promise.all([
@@ -280,7 +282,7 @@ async function pintarInicio() {
     if (g.oc.length) dentro += '<h3>Trabajando</h3>' + g.oc.map(tarjetaOrden).join('');
     if (g.pr.length) dentro += `<h3>Alción propone · tú decides</h3><p class="muted peq">«Me gusta» la convierte en encargo para producir; no publica nada.</p>` + (await Promise.all(g.pr.map(tarjetaPropuesta))).join('');
     html += `<details class="franja" data-neg="${h(g.n.id)}" style="--c:${colorNeg(g.n.id)}" ${plegados.has(g.n.id) ? '' : 'open'}>
-      <summary><span class="f-barra"></span><span class="f-nom">${h(g.n.nombre)}</span><small class="muted">${h(cuenta)}</small></summary>${dentro}</details>`;
+      <summary><span class="f-barra"></span><span class="f-nom">${h(g.n.nombre)}</span><small class="muted">${h(cuenta)}</small><small class="chip">${h(rotuloFase(g.n))}</small></summary>${dentro}</details>`;
   }
   if (!grupos.length) html += '<p class="vacio">Nada necesita algo de ti ahora. Lo aprobado que espera turno sigue solo en Órdenes.</p>';
   html += `<div class="fila" style="margin-top:14px"><button class="ghost" id="i-ajustes">Ajustes de la app</button></div>`;
