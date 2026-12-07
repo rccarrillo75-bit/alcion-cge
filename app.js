@@ -955,9 +955,14 @@ function formularioUsuario(cuenta, editar) {
 }
 
 async function compartirInvitacion(cuenta, correo, codigo, rol) {
-  const texto = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n`
-    + `1) Abre ${WEB} (en iPhone o computadora; en Android te paso la app).\n2) Toca «Tengo invitación».\n`
-    + `3) Escribe tu correo ${correo}, este código: ${codigo} y una contraseña nueva.\nEl código vence en 7 días.`;
+  const texto = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`
+    + `CÓMO TENER LA APP\n`
+    + `• iPhone: abre ${WEB} en Safari, toca Compartir (el cuadrito con la flecha) → «Añadir a pantalla de inicio» → Añadir.\n`
+    + `• Android: te mando aparte el archivo Alcion-CGE.apk; ábrelo, toca Instalar y, si te pregunta por «apps desconocidas», dale permiso solo a esa vez.\n`
+    + `• Computadora: abre ${WEB} en el navegador; no hay que instalar nada.\n\n`
+    + `CÓMO ENTRAR\n1) Abre la app y toca «Tengo invitación».\n`
+    + `2) Escribe este mismo correo: ${correo}, este código: ${codigo} y una contraseña nueva.\n`
+    + `3) Te llega un correo de confirmación: ábrelo en el mismo teléfono y toca el enlace (si después ves una página de error, no pasa nada: ya quedó confirmado). Vuelve a la app y entra con tu correo y contraseña.\n\nEl código vence en 7 días.`;
   const d = $('#d-alta');
   d.innerHTML = `<h2>Invitación lista</h2><p class="peq">Envíale este mensaje a <b>${h(correo)}</b> por WhatsApp o correo. Sin el código no puede entrar.</p>
     <div class="card peq" style="white-space:pre-wrap">${h(texto)}</div>
