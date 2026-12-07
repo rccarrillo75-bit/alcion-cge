@@ -1157,11 +1157,11 @@ function abrirCompartir(d) {
   $('#c-que').textContent = que || 'Contenido compartido';
   $('#c-clientes').innerHTML = S.negocios.map(n => `<button class="ghost${n.id === elegido ? ' on' : ''}" data-cli="${h(n.id)}">${h(n.nombre)}</button>`).join('');
   document.querySelectorAll('[data-cli]').forEach(b => b.onclick = () => { elegido = b.dataset.cli; document.querySelectorAll('[data-cli]').forEach(x => x.classList.toggle('on', x === b)); });
-  $('#c-nota').value = '';
+  $('#c-nota').value = ''; $('#c-competidora').checked = false;
   const guardar = async analizar => {
     $('#c-guardar').disabled = $('#c-analizar').disabled = true;
     try {
-      const nota = $('#c-nota').value.trim();
+      const nota = ($('#c-nota').value.trim() + ($('#c-competidora').checked ? ' [COMPETIDOR]' : '')).trim();
       const notaCompleta = [d.texto, nota].filter(Boolean).join('\n\nNota: ');
       let ok = true;
       for (const a of d.archivos || []) {
