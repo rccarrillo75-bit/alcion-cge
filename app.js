@@ -1095,7 +1095,8 @@ async function vPlataforma() {
     <span class="peq muted"> ${h(nombre(x.cuenta))} · ${h(S.yo.correos[x.autor] || x.origen)} · ${hace(x.creada)}</span><div>${h(x.texto.slice(0, 220))}</div>
     ${x.respuesta ? `<div class="peq muted">${mdLigero(x.respuesta.slice(0, 500))}</div>` : ''}
     ${!['hecha', 'descartada'].includes(x.estado) ? `<div class="fila" style="margin-top:6px"><button class="ghost" data-descartar="${x.id}">No se hará</button><button class="btn" data-resolver="${x.id}">${x.resolver_pedido ? 'Pedido ✓ · otra vez' : 'Resolver ya'}</button></div>` : ''}</div>`;
-  m.innerHTML = `<h2>Plataforma</h2><p class="peq muted">Fundadores: ${h((pl.data.fundadores || []).join(', '))} (máximo 3).</p>
+  const fd = await chatFundadores();
+  m.innerHTML = `<h2>Plataforma</h2>${fd}<p class="peq muted">Fundadores: ${h((pl.data.fundadores || []).join(', '))} (máximo 3).</p>
     ${cuentas.map(c => `<div class="card"><div class="tit">${h(c.nombre)} <span class="chip ${c.estado === 'activa' ? 'ok' : 'warn'}">${h(c.estado)}</span></div>
       <div class="peq muted">${h(c.tipo)} · plan ${h(c.plan)} · ${c.miembros + c.invitaciones} de ${c.asientos} asientos (${c.invitaciones} invitaciones) · ${c.negocios} negocios</div>
       <div class="peq">${c.correcciones_abiertas} correcciones abiertas</div></div>`).join('')}
@@ -1103,6 +1104,49 @@ async function vPlataforma() {
       ${hechas.length ? `<details class="plegado"><summary>Hechas (${hechas.length})</summary>${hechas.map(fila).join('')}</details>` : ''}</div>
     <p class="peq muted">Pagos y suscripciones irán en una web aparte; la estructura (plan, asientos, estado) ya está lista.</p>`;
   activarResolver(vPlataforma);
+  activarChatFundadores(vPlataforma);
+}
+// ---------- 2.0.35: Alción de fundadores (chat interno oculto; solo fundadores) ----------
+async function chatFundadores() {
+  const { data, error } = await sb.from('fundadora').select('*').order('creada', { ascending: false }).limit(40);
+  if (error) return `<div class="card fd"><div class="tit">✦ Alción de fundadores</div><p class="peq muted">Falta activar el chat en la nube (migración cge_235 en Supabase).</p></div>`;
+  escucharFundadora();
+  const estado = x => x.estado === 'en_curso' ? ' · trabajando…' : x.estado === 'nueva' ? ' · en espera' : x.estado === 'error' ? ' · no se pudo' : '';
+  const accion = x => !(x.accion && x.accion.tipo === 'publicar') ? '' : x.decision
+    ? `<div class="peq">${x.decision === 'si' ? (x.ejecutada ? '✓ Aprobada · publicando o publicada' : '✓ Aprobada · empieza en un momento') : '✗ No por ahora'}</div>`
+    : `<div class="fila" style="margin-top:6px"><button class="ghost" data-fd-no="${x.id}">No por ahora</button><button class="btn" data-fd-si="${x.id}">Sí, publícala ${h(x.accion.version)}</button></div>`;
+  const burb = x => `<div class="fd-msg fd-${h(x.rol)}"><div class="peq muted">${h(x.autor_nombre || x.rol)} · ${hace(x.creada)}${estado(x)}</div>
+    <div>${mdLigero(String(x.texto).slice(0, 4000))}</div>${x.paso && x.estado === 'en_curso' ? `<div class="peq muted">${h(x.paso)}</div>` : ''}${accion(x)}</div>`;
+  return `<div class="card fd"><div class="tit">✦ Alción de fundadores <span class="chip">solo fundadores</span></div>
+    <p class="peq muted">Su chat interno y la constructora de la plataforma: conoce toda la app, corrige con pruebas, toma sola los pedidos de Plataforma y publica solo con su sí.</p>
+    <div id="fd-lista" class="fd-lista">${(data || []).slice().reverse().map(burb).join('') || '<span class="peq muted">Escríbele lo que necesiten de la app.</span>'}</div>
+    <div class="fila" style="margin-top:8px"><textarea id="fd-texto" rows="2" placeholder="Pídele algo a Alción…" style="flex:1"></textarea><button class="btn" id="fd-enviar">Enviar</button></div></div>`;
+}
+function activarChatFundadores(despues) {
+  const b = $('#fd-enviar');
+  if (b) b.onclick = async () => {
+    const t = $('#fd-texto').value.trim(); if (!t) return;
+    b.disabled = true;
+    const { error } = await sb.from('fundadora').insert({ rol: 'fundador', texto: t, estado: 'nueva', autor: S.usuario.id, autor_nombre: (S.usuario.email || 'Fundador').split('@')[0] });
+    b.disabled = false;
+    if (error) return toast('No se pudo: ' + error.message);
+    $('#fd-texto').value = ''; toast('Enviado: Alción lo toma en la laptop.'); despues && despues();
+  };
+  document.querySelectorAll('[data-fd-si],[data-fd-no]').forEach(x => x.onclick = async () => {
+    const si = !!x.dataset.fdSi, id = x.dataset.fdSi || x.dataset.fdNo;
+    if (si && !confirm('¿Publicar esta versión en la computadora, el teléfono y la web?')) return;
+    const { error } = await sb.from('fundadora').update({ decision: si ? 'si' : 'no', decidida_por: S.usuario.id, decidida: new Date().toISOString() }).eq('id', id);
+    toast(error ? 'No se pudo: ' + error.message : si ? 'Listo: Alción la publica ahora.' : 'Anotado: no se publica.'); despues && despues();
+  });
+  const l = $('#fd-lista'); if (l) l.scrollTop = l.scrollHeight;
+}
+// canal aparte: si la tabla todavía no existe, no tumba los avisos de siempre
+function escucharFundadora() {
+  if (S.canalFd || S.yo.rol !== 'fundador') return;
+  S.canalFd = sb.channel('cge-fundadora').on('postgres_changes', { event: '*', schema: 'public', table: 'fundadora' }, p => {
+    if (p.eventType === 'INSERT' && p.new.rol === 'alcion') avisar('Alción de fundadores', String(p.new.texto).slice(0, 90), null, { vista: 'plataforma' });
+    if (S.vista === 'plataforma' && !tecleando()) vPlataforma();
+  }).subscribe();
 }
 // 2.0.15: «Resolver ya» (fundador): Alción lo vuelve a revisar como urgente y, si es del programa, sube arriba en el buzón del constructor
 function activarResolver(despues) {
