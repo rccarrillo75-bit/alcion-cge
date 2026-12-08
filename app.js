@@ -139,10 +139,31 @@ async function cargarNegocios() {
     + (esAdmin() ? '<option value="__nuevo">＋ Nuevo cliente…</option>' : '');   // 2.0.13: crear negocios es del administrador
   $('#negocio').value = S.negocio;
 }
+// 2.0.34 (Raúl): campana arriba: avisa que hay algo en OTRO cliente y al tocarla deja elegir cuál abrir.
+function cambiarNegocio(id) {
+  if (!S.negocios.find(n => n.id === id)) return;
+  S.negocio = id; localStorage.setItem('negocio', id); $('#negocio').value = id; $('#vista').innerHTML = ''; mostrar(S.vista); campana();
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-cambiar-neg]'); if (b) { const l = $('#camp-lista'); if (l) l.hidden = true; cambiarNegocio(b.dataset.cambiarNeg); } });
+async function campana() {
+  const c = $('#campana'), l = $('#camp-lista'); if (!c || !S.usuario) return;
+  try {
+    const [ap, rs] = await Promise.all([sb.from('aprobaciones').select('negocio').eq('estado', 'esperando'),
+      sb.from('resultados').select('negocio').eq('estado', 'por_aprobar').limit(200)]);
+    const cuenta = {};
+    for (const x of [...(ap.data || []), ...(rs.data || [])]) if (x.negocio && x.negocio !== S.negocio) cuenta[x.negocio] = (cuenta[x.negocio] || 0) + 1;
+    const ids = Object.keys(cuenta).filter(id => S.negocios.find(n => n.id === id)), total = ids.reduce((a, id) => a + cuenta[id], 0);
+    c.hidden = !total; c.textContent = `🔔 ${total}`; c.title = 'Hay cosas esperando en otros clientes';
+    l.innerHTML = `<div class="peq muted" style="padding:4px 8px">Esperando en otros clientes</div>` + ids.map(id => `<button class="camp-item" data-cambiar-neg="${h(id)}" style="--c:${colorNeg(id)}"><b>${h(nombreNegocio(id))}</b><span>${cuenta[id]}</span></button>`).join('');
+    if (!total) l.hidden = true;
+  } catch (e) { }
+}
+setInterval(campana, 20000);
 $('#negocio').onchange = e => {
   if (e.target.value === '__nuevo') { e.target.value = S.negocio; return nuevoCliente(); }
-  S.negocio = e.target.value; localStorage.setItem('negocio', S.negocio); $('#vista').innerHTML = ''; mostrar(S.vista);
+  S.negocio = e.target.value; localStorage.setItem('negocio', S.negocio); $('#vista').innerHTML = ''; mostrar(S.vista); campana();
 };
+$('#campana').onclick = () => { const l = $('#camp-lista'); l.hidden = !l.hidden; };
 
 // ---------- Nuevo cliente (2.0.9): 4 pasos cortos; la laptop arma carpetas, brief y criterios ----------
 function nuevoCliente() {
@@ -247,7 +268,7 @@ function morph(viejo, nuevo) {
   libres.forEach(o => { if (o.nodeType === 1 && [o, ...o.querySelectorAll('textarea,input')].some(escribiendo)) return; o.remove(); });
 }
 function pintarSin(el, html) { const t = document.createElement('div'); t.innerHTML = html; morph(el, t); }
-function ponerCaja() { const c = $('#vista .caja-orden'); if (!c) return; const t = document.createElement('div'); t.innerHTML = cajaOrden(); if (t.firstElementChild) morph(c, t.firstElementChild); }
+function ponerCaja() { const c = $('#vista .caja-orden'); if (!c || (tecleando() && c.contains(document.activeElement))) return; const t = document.createElement('div'); t.innerHTML = cajaOrden(); if (t.firstElementChild) morph(c, t.firstElementChild); }
 
 // ---------- Hoy: orden + lo que espera tu sí ----------
 function cajaOrden() {
@@ -308,22 +329,27 @@ async function pintarInicio() {
   const de = (r, id) => (r.data || []).filter(x => x.negocio === id);
   const plegados = new Set(JSON.parse(localStorage.getItem('hoy-plegados') || '[]'));
   const grupos = S.negocios.map(n => ({ n, ap: de(ap, n.id), rs: de(rs, n.id), oc: de(oc, n.id).filter(o => !esResolutor(o)), pr: de(pr, n.id) }))
-    .filter(g => g.ap.length + g.rs.length + g.oc.length + g.pr.length)
-    .sort((a, b) => (b.ap.length * 100 + b.rs.length * 10 + b.pr.length) - (a.ap.length * 100 + a.rs.length * 10 + a.pr.length));
+    .filter(g => g.n.id === S.negocio || g.ap.length + g.rs.length + g.oc.length + g.pr.length)
+    .sort((a, b) => (b.n.id === S.negocio) - (a.n.id === S.negocio) || (b.ap.length * 100 + b.rs.length * 10 + b.pr.length) - (a.ap.length * 100 + a.rs.length * 10 + a.pr.length));
+  // 2.0.34 (Raúl): el cliente en el que estás va ABIERTO arriba (aunque no tenga nada); los demás, CERRADOS abajo con su señal.
   let html = '';
   if (grupos.length) html += `<details class="info-hoy"><summary>ⓘ <span class="muted peq">Cómo leer Hoy</span></summary><p class="peq">${INFO_BARRA}</p></details>`;
+  let otrosTit = false;
   for (const g of grupos) {
+    const actual = g.n.id === S.negocio;
+    if (!actual && !otrosTit) { html += '<h2 class="otros-tit">Otros clientes</h2>'; otrosTit = true; }
     const cuenta = [g.ap.length && `${g.ap.length} pide${g.ap.length > 1 ? 'n' : ''} tu sí`, g.rs.length && `${g.rs.length} para validar`,
       g.oc.length && `${g.oc.length} trabajando`, g.pr.length && `${g.pr.length} propuesta${g.pr.length > 1 ? 's' : ''}`].filter(Boolean).join(' · ');
-    let dentro = '';
+    let dentro = actual && !cuenta ? `<p class="vacio">No hay tareas pendientes hoy para ${h(g.n.nombre)}: nada por aprobar, validar ni en ejecución.</p>` : '';
     if (g.ap.length) dentro += '<h3>Alción pide tu sí</h3>' + g.ap.map(tarjetaPermiso).join('');
     if (g.rs.length) dentro += '<h3>Para validar</h3>' + (await Promise.all(g.rs.map(tarjetaResultado))).join('');
     if (g.oc.length) dentro += '<h3>Trabajando</h3>' + g.oc.map(tarjetaOrden).join('');
     if (g.pr.length) dentro += `<h3>Alción propone · tú decides</h3><p class="muted peq">«Me gusta» la convierte en encargo para producir; no publica nada.</p>` + (await Promise.all(g.pr.map(tarjetaPropuesta))).join('');
-    html += `<details class="franja" data-neg="${h(g.n.id)}" style="--c:${colorNeg(g.n.id)}" ${plegados.has(g.n.id) ? '' : 'open'}>
-      <summary><span class="f-barra"></span><span class="f-nom">${h(g.n.nombre)}</span><small class="muted">${h(cuenta)}</small><small class="chip">${h(rotuloFase(g.n))}</small></summary>${dentro}</details>`;
+    html += `<details class="franja" data-neg="${h(g.n.id)}" style="--c:${colorNeg(g.n.id)}" ${actual ? 'open' : ''}>
+      <summary><span class="f-barra"></span><span class="f-nom">${h(g.n.nombre)}</span><small class="${actual ? 'muted' : 'senal'}">${actual ? h(cuenta || 'nada pendiente') : '● ' + h(cuenta)}</small><small class="chip">${h(rotuloFase(g.n))}</small></summary>${dentro}</details>`;
   }
   if (!grupos.length) html += '<p class="vacio">Nada necesita algo de ti ahora. Lo aprobado que espera turno sigue solo en Órdenes.</p>';
+  setTimeout(campana, 0);
   html += `<div class="fila" style="margin-top:14px"><button class="ghost" id="i-ajustes">Ajustes de la app</button></div>`;
   if (!$('#i-espera')) return;               // cambiaste de pantalla mientras cargaba
   pintarSin($('#i-espera'), html);
@@ -687,8 +713,12 @@ async function vBandeja() {
   // 2.0.33 (Raúl: «las 12 correcciones arriba y lo que me pide abajo está al revés»): primero lo que espera tu sí;
   // las correcciones de la app (para el constructor) van plegadas más abajo
   const corrPlegadas = corr ? `<details class="plegado" style="margin-top:14px"><summary>Correcciones de la app para el constructor (toca para ver)</summary>${corr}</details>` : '';
-  pintarSin(caja, `<h2>Alción te pide (${(ap.data || []).length})</h2>` + ((ap.data || []).map(tarjetaPermiso).join('') || '<p class="vacio">Nada esperando tu sí.</p>') + corrPlegadas
+  // 2.0.34 (Raúl: «estoy en Discípulos y la bandeja me muestra Aquí Contigo»): aquí solo el cliente elegido; lo de otros, en un aviso.
+  const mias = (ap.data || []).filter(a => !a.negocio || a.negocio === S.negocio), fuera = (ap.data || []).filter(a => a.negocio && a.negocio !== S.negocio);
+  const avisoFuera = fuera.length ? `<div class="card aviso-otros"><b>🔔 En otros clientes:</b> ${[...new Set(fuera.map(a => a.negocio))].map(n => `<button class="ghost chico" data-cambiar-neg="${h(n)}">${h(nombreNegocio(n))} (${fuera.filter(a => a.negocio === n).length})</button>`).join(' ')}<div class="peq muted">Toca uno para abrir ese cliente y decidir allí.</div></div>` : '';
+  pintarSin(caja, `<h2>Alción te pide en ${h(nombreNegocio(S.negocio))} (${mias.length})</h2>` + avisoFuera + (mias.map(tarjetaPermiso).join('') || '<p class="vacio">Nada esperando tu sí en este cliente.</p>') + corrPlegadas
     + (() => {   // 2.0.8: solo los 3 últimos a la vista; el resto, plegado (pedido de Raúl)
+      hist.splice(0, hist.length, ...hist.filter(x => !x.n || x.n === S.negocio));   // 2.0.34: historial del cliente elegido
       const fila = x => `<div class="peq" style="padding:6px 0;border-bottom:1px solid var(--line)">${h(x.t)}${x.dest ? ` <button class="ghost chico" data-ir='${h(JSON.stringify(x.dest))}'>Arreglarlo ›</button>` : ''}${x.fin ? `<div class="${x.fin.startsWith('⚠') ? 'warn' : x.fin.startsWith('✔') ? 'ok' : 'muted'}">${h(x.fin)}</div>` : ''}<div class="muted">${h(nombreNegocio(x.n))} · ${hace(x.f)}</div></div>`;
       if (!hist.length) return `<h2>Historial</h2><div class="card"><span class="muted">Sin movimientos todavía.</span></div>`;
       return `<h2>Historial</h2><div class="card">${hist.slice(0, 3).map(fila).join('')}${hist.length > 3
@@ -735,7 +765,7 @@ async function vCapturar() {
 async function listaCapturas() {
   const { data } = await sb.from('capturas').select('*').eq('negocio', S.negocio).order('creado', { ascending: false }).limit(15);
   const e = $('#m-lista'); if (!e) return;
-  e.innerHTML = (data || []).map(c => `<div class="card peq"><b>${h(c.nombre)}</b> · ${hace(c.creado)}<br><span class="${c.estado === 'en_laptop' ? 'ok' : c.estado === 'error' ? 'bad' : 'muted'}">${{ subida: 'En la nube: baja a la laptop al prenderla', en_laptop: 'En la carpeta del cliente', error: 'Error al bajar' }[c.estado]}</span></div>`).join('') || '<p class="vacio">Nada enviado todavía.</p>';
+  e.innerHTML = (data || []).map(c => `<div class="card peq"><b>${h(c.nombre)}</b> · ${hace(c.creado)}<br><span class="${c.estado === 'en_laptop' ? 'ok' : c.estado === 'error' ? 'bad' : 'muted'}">${{ subida: 'Ya está · entra al plan en cuanto la computadora lo baje', en_laptop: 'Ya está en el plan y en la carpeta del cliente', error: 'Error al bajar' }[c.estado]}</span></div>`).join('') || '<p class="vacio">Nada enviado todavía.</p>';
 }
 async function subirMaterial(archivo, nombre, nota, negocio) {
   negocio = negocio || S.negocio;
@@ -747,7 +777,7 @@ async function subirMaterial(archivo, nombre, nota, negocio) {
   if (up.error) { toast('No se subió: ' + up.error.message); return false; }
   const { error } = await sb.from('capturas').insert({ negocio, ruta, nombre, tipo: archivo.type || null, nota: nota || null, creado_por: S.usuario.id });
   if (error) { toast('No se registró: ' + error.message); return false; }
-  toast('Listo: ' + nombre + ' va para la laptop.'); return true;
+  toast('Listo, ya está: ' + nombre + ' entra al plan de ' + nombreNegocio(negocio) + '.'); return true;
 }
 
 async function notaDeVoz(btn, listo) {
@@ -1226,7 +1256,11 @@ function escucharCambios() {
       refrescar();
     }).subscribe();
 }
-let tRefresco; function refrescar() { clearTimeout(tRefresco); tRefresco = setTimeout(() => { insignia(); if (S.guiando) return; if (S.vista === 'ordenes' && $('#o-lista')) pintarOrdenes(); else if (S.vista === 'inicio' && $('#i-espera')) pintarInicio(); else if (S.vista === 'bandeja' && $('#b-lista')) vBandeja(); }, 600); }
+// 2.0.34 (Plataforma: «al corregir una palabra con el subrayado rojo se cierra el teclado»): mientras escribes, la
+// pantalla NO se redibuja; se espera a que sueltes el cuadro de texto.
+function tecleando() { const a = document.activeElement; return !!(a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !/^(button|checkbox|radio|file)$/.test(a.type)) || a.isContentEditable)); }
+document.addEventListener('focusout', () => { if (S.refrescoPendiente) { S.refrescoPendiente = false; setTimeout(refrescar, 300); } });
+let tRefresco; function refrescar() { clearTimeout(tRefresco); tRefresco = setTimeout(() => { insignia(); if (S.guiando) return; if (tecleando()) { S.refrescoPendiente = true; return; } if (S.vista === 'ordenes' && $('#o-lista')) pintarOrdenes(); else if (S.vista === 'inicio' && $('#i-espera')) pintarInicio(); else if (S.vista === 'bandeja' && $('#b-lista')) vBandeja(); }, 600); }
 async function insignia() {
   const { count } = await sb.from('aprobaciones').select('id', { count: 'exact', head: true }).eq('estado', 'esperando');
   const b = document.querySelector('nav button[data-v=bandeja]');
