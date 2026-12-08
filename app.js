@@ -121,7 +121,7 @@ async function abrir(usuario) {
   S.usuario = usuario; $('#app').hidden = false;
   await cargarPerfil();
   if (S.yo.rol === 'sin_acceso') { $('#vista').innerHTML = '<p class="vacio">Tu acceso está pausado. Habla con el administrador de tu cuenta.</p>'; return; }
-  await cargarNegocios(); escucharCambios(); pedirPermisoAvisos(); revisarCompartido();
+  await cargarNegocios(); escucharCambios(); await pedirPermisoAvisos(); registrarPush(); revisarCompartido();
   mostrar(S.vista); estadoLaptop(); insignia(); revisarVersion(); setTimeout(iniciarGuia, 900);
   if (P.LocalNotifications && P.LocalNotifications.addListener && !S.oyeAvisos) {   // 2.0.21: tocar el aviso lleva al lugar exacto
     S.oyeAvisos = true;
@@ -905,7 +905,7 @@ function vAjustes() {
   listaMejoras();
   if ($('#a-usuarios')) $('#a-usuarios').onclick = () => mostrar('usuarios');
   if ($('#a-presupuesto')) pintarPresupuesto();
-  $('#a-salir').onclick = async () => { await sb.auth.signOut(); location.reload(); };
+  $('#a-salir').onclick = async () => { await olvidarPush(); await sb.auth.signOut(); location.reload(); };
 }
 
 // ---------- 2.0.14: embudo, escalera de niveles, barra de crecimiento y criterios (nada se inventa: «sin dato») ----------
@@ -1215,6 +1215,34 @@ async function pedirPermisoAvisos() {
     else if (window.Notification && Notification.permission === 'default') await Notification.requestPermission();
   } catch (e) { }
 }
+// 2.0.36: avisos con la app CERRADA (Firebase). El teléfono guarda su «dirección de avisos» en la nube y la laptop
+// envía el aviso. Con la app abierta el aviso lo da la propia app (el sistema no muestra el de Firebase); con la app
+// en segundo plano y Firebase activo, la app calla para que no suene dos veces.
+async function registrarPush() {
+  const PN = P.PushNotifications;
+  if (!NATIVO || !PN || S.pushIniciado) return;
+  S.pushIniciado = true;
+  try {
+    let st = await PN.checkPermissions();
+    if (st.receive === 'prompt' || st.receive === 'prompt-with-rationale') st = await PN.requestPermissions();
+    if (st.receive !== 'granted') return;
+    PN.addListener('registration', async t => {
+      S.pushToken = t && t.value;
+      if (!S.pushToken) return;
+      const { error } = await sb.rpc('registrar_dispositivo', { p_token: S.pushToken, p_plataforma: 'android' });
+      S.pushListo = !error;                  // sin la migración cge_236 sigue todo como antes (avisos en vivo)
+    });
+    PN.addListener('registrationError', () => { S.pushListo = false; });
+    PN.addListener('pushNotificationActionPerformed', a => {
+      let d = null; try { d = JSON.parse((a && a.notification && a.notification.data && a.notification.data.destino) || 'null'); } catch (e) { }
+      irA(d && d.vista ? d : { vista: 'inicio' });
+    });
+    await PN.register();
+  } catch (e) { S.pushListo = false; }
+}
+async function olvidarPush() {
+  try { if (S.pushToken) await sb.from('dispositivos_push').delete().eq('token', S.pushToken); } catch (e) { }
+}
 let idAviso = 1;
 const AVISOS = {};                         // 2.0.15: clave de la tarea → id del aviso, para quitarlo al resolverse
 // 2.0.21: todo aviso lleva su destino {vista, negocio, id}: al tocarlo se abre esa vista, ese cliente y esa tarjeta.
@@ -1227,6 +1255,8 @@ function textoPermiso(a) { return `¿Apruebas esto? ${a.que_hace || a.titulo}${a
 function textoResultado(r) { return `Mira «${r.titulo}»${r.tipo ? ` (${r.tipo})` : ''} y di Me gusta, Cambiar o No. No se publica sin tu sí aparte.`; }
 function avisar(titulo, cuerpo, clave, destino) {
   if (yaAvisado(titulo + '|' + cuerpo)) return;
+  // 2.0.36: en segundo plano, lo que la laptop ya avisa por Firebase no se repite aquí
+  if (S.enFondo && S.pushListo && /^(Alción pide tu sí|Valida una pieza|Nueva propuesta|Listo ·|No se pudo|Cliente creado|Alción de fundadores)/.test(titulo)) return;
   try { Sonidos.sonar(/no se pudo|error|fall/i.test(titulo) ? 'negativo' : (/lista|creado|aprobad/i.test(titulo) ? 'positivo' : 'aviso')); } catch (e) { }
   try {
     if (P.LocalNotifications) { const id = idAviso++; if (clave) AVISOS[clave] = id; return P.LocalNotifications.schedule({ notifications: [{ id, channelId: 'alcion-galactico', title: titulo, body: cuerpo, extra: { destino: destino || null } }] }); }
@@ -1389,7 +1419,8 @@ if (P.App) {
     const d = document.querySelector('dialog[open]'); if (d) return d.close();
     if (S.vista !== 'inicio') return mostrar('inicio'); P.App.minimizeApp();
   });
-  P.App.addListener('resume', () => { if (S.usuario) { estadoLaptop(); insignia(); revisarVersion(); if (![...document.querySelectorAll('#vista textarea, #vista input')].some(escribiendo)) mostrar(S.vista); } });
+  P.App.addListener('pause', () => { S.enFondo = true; });
+  P.App.addListener('resume', () => { S.enFondo = false; if (S.usuario) { estadoLaptop(); insignia(); revisarVersion(); if (![...document.querySelectorAll('#vista textarea, #vista input')].some(escribiendo)) mostrar(S.vista); } });
 }
 if ('serviceWorker' in navigator && !NATIVO && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
 iniciar();
