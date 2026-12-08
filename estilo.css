@@ -221,3 +221,5 @@ header{position:relative}
 .fd-msg{padding:8px 10px;border-radius:12px;background:#16252b;max-width:92%}
 .fd-fundador{align-self:flex-end;background:#1d3a35}
 .fd-sistema{background:#2a2540;font-size:13px}
+.noche{padding:10px 14px;background:var(--bg);border-top:1px solid #7fd1c7;border-bottom:1px solid #7fd1c7;font-size:14px;max-height:45vh;overflow-y:auto}
+.noche ul{margin:4px 0 6px;padding-left:18px}

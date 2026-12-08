@@ -210,7 +210,25 @@ function nuevoCliente() {
   pintar(); d.showModal();
 }
 
+// 2.0.38 (Raúl): de 8 p. m. a 2 a. m., aviso fijo arriba: dejar la computadora prendida y qué se va a producir.
+async function pintarNoche() {
+  const b = $('#noche'); if (!b) return;
+  const d = new Date(), hora = d.getHours(), dia = new Date(d.getTime() - 3 * 3600000).toDateString();
+  if ((hora < 20 && hora >= 2) || localStorage.getItem('noche-lista') === dia) { b.hidden = true; return; }
+  const [o, e] = await Promise.all([sb.from('ordenes').select('negocio,titulo,texto,urgente,creada,programada_para').in('estado', ['nueva', 'en_cola', 'en_curso']).limit(60), sb.from('equipos').select('uso').eq('id', 'laptop').maybeSingle()]);
+  const huecos = ((e.data || {}).uso || {}).huecos || {}, falta = x => huecos[x.negocio] ?? 99;
+  const lista = [...new Set((o.data || []).filter(x => !x.programada_para || new Date(x.programada_para) <= d)
+    .sort((x, y) => (y.urgente ? 1 : 0) - (x.urgente ? 1 : 0) || falta(x) - falta(y) || String(x.creada).localeCompare(String(y.creada)))
+    .map(x => `${nombreNegocio(x.negocio)}: ${x.titulo || tituloCorto(x.texto)}`))];
+  if (!lista.length) { b.hidden = true; return; }
+  const uso = (((e.data || {}).uso || {}).cinco_horas || {}).uso || 0, caben = Math.max(1, Math.floor(Math.max(0, 85 - uso) / 12));
+  const li = a => '<ul>' + a.slice(0, 3).map(x => `<li>${h(x)}</li>`).join('') + (a.length > 3 ? `<li>y ${a.length - 3} más</li>` : '') + '</ul>';
+  b.hidden = false;
+  b.innerHTML = `<b>🌙 Deja la computadora prendida y conectada para que la producción siga.</b><div class="peq">Planificado esta noche:${li(lista.slice(0, caben))}${lista.length > caben ? 'Si alcanza el uso:' + li(lista.slice(caben)) : ''}</div><button class="btn" id="noche-ok">Listo, la dejo prendida</button>`;
+  $('#noche-ok').onclick = () => { localStorage.setItem('noche-lista', dia); b.hidden = true; };
+}
 async function estadoLaptop() {
+  pintarNoche().catch(() => { });
   const { data } = await sb.from('equipos').select('*').eq('id', 'laptop').maybeSingle();
   const e = $('#laptop');
   if (!data) { e.textContent = 'Laptop sin conectar'; e.className = 'chip warn'; return; }
@@ -489,14 +507,42 @@ function activarDecisiones() {
 }
 
 // ---------- Órdenes (conversación por negocio) ----------
+// 2.0.38 (Raúl): los temas salen CERRADOS; el que tocas se queda como lo dejaste (8 horas sin volver y se cierra solo).
+// Se abre solo lo que espera tu validación, y «● nuevo» marca lo que tiene respuesta sin ver.
+const Temas = {
+  leer: n => { try { return JSON.parse(localStorage.getItem(n)) || {}; } catch (e) { return {}; } },
+  guardar: (n, v) => localStorage.setItem(n, JSON.stringify(Object.fromEntries(Object.entries(v).slice(-300)))),
+  abierto(k, urgente) {
+    const a = this.leer('temas-abiertos'), e = a[k];
+    if (!e || Date.now() - e.t > 8 * 3600000) return !!urgente;
+    e.t = Date.now(); this.guardar('temas-abiertos', a); return !!e.o;
+  },
+  tocar(k, o) { const a = this.leer('temas-abiertos'); delete a[k]; a[k] = { o, t: Date.now() }; this.guardar('temas-abiertos', a); },
+  firma: os => { const u = os.find(x => x.respuesta); return u ? u.id + ':' + String(u.respuesta).length : ''; },
+  iniciar(lista) { if (!localStorage.getItem('temas-vistos')) this.guardar('temas-vistos', Object.fromEntries(lista.map(([k, os]) => [k, this.firma(os)]))); },
+  nuevo(k, os) { const f = this.firma(os); return !!f && this.leer('temas-vistos')[k] !== f; },
+  visto(k, f) { const v = this.leer('temas-vistos'); delete v[k]; v[k] = f; this.guardar('temas-vistos', v); },
+  irA(d) { const x = d.querySelector('[data-aqui]') || [...d.querySelectorAll('.burbuja-al,.burb-al')].pop(); if (x) { x.style.scrollMarginTop = '120px'; x.scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
+  activar(selector) {
+    document.querySelectorAll(selector).forEach(d => {
+      const s = d.querySelector('summary');
+      if (d.open) this.visto(d.dataset.k, d.dataset.f);
+      s.onclick = () => {
+        const abre = !d.open; this.tocar(d.dataset.k, abre);
+        if (abre) { this.visto(d.dataset.k, d.dataset.f); const n = s.querySelector('.nuevo'); if (n) n.remove(); setTimeout(() => this.irA(d), 60); }
+      };
+    });
+  },
+};
 async function vOrdenes() {
-  const m = $('#vista'); if ($('#o-lista')) ponerCaja(); else m.innerHTML = cajaOrden() + '<div id="o-lista"><p class="vacio">Cargando…</p></div>'; activarOrden(vOrdenes);
+  const m = $('#vista'), primera = !$('#o-lista'); if (!primera) ponerCaja(); else m.innerHTML = cajaOrden() + '<div id="o-lista"><p class="vacio">Cargando…</p></div>'; activarOrden(vOrdenes);
   await pintarOrdenes();
+  const urgente = primera && !S.destino && document.querySelector('#o-lista details.hilo[open] [data-aqui]');
+  if (urgente) Temas.irA(urgente.closest('details'));
 }
 // 2.0.17 (Raúl: «titila mientras piensa, parece un error»): al refrescar solo se reemplaza la lista, ya cargada,
 // y los temas abiertos siguen abiertos. Antes se borraba y redibujaba toda la pantalla cada 8 segundos.
 async function pintarOrdenes() {
-  const yaAbiertos = new Set([...document.querySelectorAll('#o-lista details.hilo[open]')].map(d => d.dataset.k));
   // 2.0.32 (Raúl): lo que espera validación se ve y se decide dentro de su tema, no solo en Hoy
   const [{ data }, { data: porValidar }] = await Promise.all([
     sb.from('ordenes').select('*').eq('negocio', S.negocio).order('creada', { ascending: false }).limit(30),
@@ -519,6 +565,7 @@ async function pintarOrdenes() {
   const etapaDe = os => Math.max(...os.map(o => Math.max(o.etapa || 0, o.estado === 'lista' ? 1 : 0)));
   const vivoDe = os => ['nueva', 'en_cola', 'en_curso'].includes(os[0].estado);
   const entradas = [...grupos.entries()];
+  Temas.iniciar(entradas);
   const listos = entradas.filter(([, os]) => etapaDe(os) >= 3 && !vivoDe(os)), abiertos = entradas.filter(e => !listos.includes(e));
   const pintar = lista => lista.map(([k, os], i) => {
     const raiz = os.find(o => o.id === k) || os[os.length - 1];
@@ -526,14 +573,15 @@ async function pintarOrdenes() {
     const etapa = Math.max(...os.map(o => Math.max(o.etapa || 0, o.estado === 'lista' ? 1 : 0)));
     const ult = os[0], vivo = ['nueva', 'en_cola', 'en_curso'].includes(ult.estado);
     const enQue = vivo ? (ult.estado === 'en_curso' ? 'Alción trabaja' : 'En cola') : ['Recibida', 'Entendida', 'Aprobada · falta programar', 'Programada'][etapa];
-    return `<details class="hilo" data-k="${h(k)}" data-dest="o${h(k)}" style="--c:${colorNeg(S.negocio)}" ${vivo || yaAbiertos.has(String(k)) ? 'open' : ''}><summary class="hilo-tit">${estrellas(etapa)}<span>${h(titulo)}</span><small class="muted">${h(enQue)} · ${hace(ult.creada)}${os.length > 1 ? ` · ${os.length} mensajes` : ''}</small></summary>
+    return `<details class="hilo" data-k="${h(k)}" data-f="${h(Temas.firma(os))}" data-dest="o${h(k)}" style="--c:${colorNeg(S.negocio)}" ${Temas.abierto(k, (porValidar || []).some(r => os.some(o => o.id === r.orden_id))) ? 'open' : ''}><summary class="hilo-tit">${estrellas(etapa)}<span>${h(titulo)}${Temas.nuevo(k, os) ? '<b class="nuevo" style="color:#f2c46d;font-size:13px"> ● nuevo</b>' : ''}</span><small class="muted">${h(enQue)} · ${hace(ult.creada)}${os.length > 1 ? ` · ${os.length} mensajes` : ''}</small></summary>
       ${os.slice().reverse().map(burbuja).join('')}
-      ${(porValidar || []).filter(r => os.some(o => o.id === r.orden_id)).map(r => `<div class="card" style="border:1px solid var(--warn,#e6b84c);margin-top:10px"><b>Espera tu validación:</b> ${h(r.titulo || '')}<div class="fila" style="margin-top:8px"><button class="ghost" data-rv="${r.id}" data-d="no">No</button><button class="ghost" data-rv="${r.id}" data-d="cambiar">Cambiar</button><button class="btn" data-rv="${r.id}" data-d="me_gusta">Me gusta</button></div></div>`).join('')}
+      ${(porValidar || []).filter(r => os.some(o => o.id === r.orden_id)).map(r => `<div class="card" data-aqui style="border:1px solid var(--warn,#e6b84c);margin-top:10px"><b>Espera tu validación:</b> ${h(r.titulo || '')}<div class="fila" style="margin-top:8px"><button class="ghost" data-rv="${r.id}" data-d="no">No</button><button class="ghost" data-rv="${r.id}" data-d="cambiar">Cambiar</button><button class="btn" data-rv="${r.id}" data-d="me_gusta">Me gusta</button></div></div>`).join('')}
       ${puede('ordenar') ? `<div class="fila acciones-hilo"><button class="ghost" data-responder-hilo="${h(k)}" data-tit="${h(titulo)}">↩ Responder</button><button class="ghost" data-rapido="que" data-hilo="${h(k)}" data-tit="${h(titulo)}">¿Qué pasó?</button><button class="ghost" data-rapido="termina" data-hilo="${h(k)}" data-tit="${h(titulo)}">Termínalo</button></div>` : ''}</details>`;
   }).join('');
   pintarSin($('#o-lista'), `<p class="muted peq" style="margin:4px 2px 8px">✦ entendido · ✦✦ hecho y aprobado · ✦✦✦ programado o terminado</p>`
     + (abiertos.length ? pintar(abiertos) : (entradas.length ? '<p class="vacio">Nada pendiente: todo está listo.</p>' : '<p class="vacio">Todavía no hay órdenes para este negocio.</p>'))
     + (listos.length ? `<h2 style="margin-top:22px">✔ Listo (${listos.length})</h2><div class="listos">${pintar(listos)}</div>` : ''));
+  Temas.activar('#o-lista details.hilo');
   document.querySelectorAll('[data-rv]').forEach(b => b.onclick = async e => {
     e.preventDefault();
     let comentario = null;
@@ -1092,7 +1140,7 @@ async function vPlataforma() {
   const cuentas = pl.data.cuentas || [], nombre = id => (cuentas.find(c => c.id === id) || {}).nombre || '—';
   const abiertas = (me.data || []).filter(x => !['hecha', 'descartada'].includes(x.estado)), hechas = (me.data || []).filter(x => ['hecha', 'descartada'].includes(x.estado));
   const fila = x => `<div class="mejora"><span class="chip ${x.estado === 'hecha' ? 'ok' : x.prioridad === 'urgente' ? 'bad' : ''}">${x.prioridad === 'urgente' && x.estado !== 'hecha' ? '⚡ ' : ''}${h(ESTADO_MEJORA[x.estado] || x.estado)}${x.version ? ' · ' + h(x.version) : ''}</span>
-    <span class="peq muted"> ${h(nombre(x.cuenta))} · ${h(S.yo.correos[x.autor] || x.origen)} · ${hace(x.creada)}</span><div>${h(x.texto.slice(0, 220))}</div>
+    <span class="peq muted"> ${h(nombre(x.cuenta))} · ${h(String(S.yo.correos[x.autor] || x.origen).endsWith('.invalid') ? 'la laptop (automático)' : S.yo.correos[x.autor] || x.origen)} · ${hace(x.creada)}</span><div>${h(x.texto.slice(0, 220))}</div>
     ${x.respuesta ? `<div class="peq muted">${mdLigero(x.respuesta.slice(0, 500))}</div>` : ''}
     ${!['hecha', 'descartada'].includes(x.estado) ? `<div class="fila" style="margin-top:6px"><button class="ghost" data-descartar="${x.id}">No se hará</button><button class="btn" data-resolver="${x.id}">${x.resolver_pedido ? 'Pedido ✓ · otra vez' : 'Resolver ya'}</button></div>` : ''}</div>`;
   const fd = await chatFundadores();
@@ -1106,10 +1154,10 @@ async function vPlataforma() {
   activarResolver(vPlataforma);
   activarChatFundadores(vPlataforma);
 }
-// ---------- 2.0.35: Alción de fundadores (chat interno oculto; solo fundadores) ----------
+// ---------- 2.0.35: Maya (chat interno oculto; solo fundadores) ----------
 async function chatFundadores() {
   const { data, error } = await sb.from('fundadora').select('*').order('creada', { ascending: false }).limit(40);
-  if (error) return `<div class="card fd"><div class="tit">✦ Alción de fundadores</div><p class="peq muted">Falta activar el chat en la nube (migración cge_235 en Supabase).</p></div>`;
+  if (error) return `<div class="card fd"><div class="tit">✦ Maya · la constructora</div><p class="peq muted">Falta activar el chat en la nube (migración cge_235 en Supabase).</p></div>`;
   escucharFundadora();
   const estado = x => x.estado === 'en_curso' ? ' · trabajando…' : x.estado === 'nueva' ? ' · en espera' : x.estado === 'error' ? ' · no se pudo' : '';
   const accion = x => !(x.accion && x.accion.tipo === 'publicar') ? '' : x.decision
@@ -1117,10 +1165,14 @@ async function chatFundadores() {
     : `<div class="fila" style="margin-top:6px"><button class="ghost" data-fd-no="${x.id}">No por ahora</button><button class="btn" data-fd-si="${x.id}">Sí, publícala ${h(x.accion.version)}</button></div>`;
   const burb = x => `<div class="fd-msg fd-${h(x.rol)}"><div class="peq muted">${h(x.autor_nombre || x.rol)} · ${hace(x.creada)}${estado(x)}</div>
     <div>${mdLigero(String(x.texto).slice(0, 4000))}</div>${x.paso && x.estado === 'en_curso' ? `<div class="peq muted">${h(x.paso)}</div>` : ''}${accion(x)}</div>`;
-  return `<div class="card fd"><div class="tit">✦ Alción de fundadores <span class="chip">solo fundadores</span></div>
+  const esResumen = x => x.accion && x.accion.tipo === 'resumen';
+  const resumenes = (data || []).filter(esResumen), vivos = (data || []).filter(x => !esResumen(x));
+  return `<div class="card fd"><div class="tit">✦ Maya · la constructora <span class="chip">solo fundadores</span></div>
     <p class="peq muted">Su chat interno y la constructora de la plataforma: conoce toda la app, corrige con pruebas, toma sola los pedidos de Plataforma y publica solo con su sí.</p>
-    <div id="fd-lista" class="fd-lista">${(data || []).slice().reverse().map(burb).join('') || '<span class="peq muted">Escríbele lo que necesiten de la app.</span>'}</div>
-    <div class="fila" style="margin-top:8px"><textarea id="fd-texto" rows="2" placeholder="Pídele algo a Alción…" style="flex:1"></textarea><button class="btn" id="fd-enviar">Enviar</button></div></div>`;
+    ${resumenes.length ? `<details class="plegado"><summary>Temas cerrados (${resumenes.length})</summary>${resumenes.map(burb).join('')}</details>` : ''}
+    <div id="fd-lista" class="fd-lista">${vivos.slice().reverse().map(burb).join('') || '<span class="peq muted">Escríbele lo que necesiten de la app.</span>'}</div>
+    ${vivos.length ? '<button class="ghost" id="fd-cerrar">Tema resuelto: cerrar</button>' : ''}
+    <div class="fila" style="margin-top:8px"><textarea id="fd-texto" rows="2" placeholder="Pídele algo a Maya…" style="flex:1"></textarea><button class="btn" id="fd-enviar">Enviar</button></div></div>`;
 }
 function activarChatFundadores(despues) {
   const b = $('#fd-enviar');
@@ -1130,7 +1182,13 @@ function activarChatFundadores(despues) {
     const { error } = await sb.from('fundadora').insert({ rol: 'fundador', texto: t, estado: 'nueva', autor: S.usuario.id, autor_nombre: (S.usuario.email || 'Fundador').split('@')[0] });
     b.disabled = false;
     if (error) return toast('No se pudo: ' + error.message);
-    $('#fd-texto').value = ''; toast('Enviado: Alción lo toma en la laptop.'); despues && despues();
+    $('#fd-texto').value = ''; toast('Enviado: Maya lo toma en la laptop.'); despues && despues();
+  };
+  const c = $('#fd-cerrar');
+  if (c) c.onclick = async () => {
+    if (!confirm('Se guarda un resumen y la conversación se borra para siempre. ¿Cerrar el tema?')) return;
+    const { error } = await sb.from('fundadora').insert({ rol: 'fundador', texto: 'Cerrar este tema', estado: 'nueva', accion: { tipo: 'cerrar' }, autor: S.usuario.id, autor_nombre: (S.usuario.email || 'Fundador').split('@')[0] });
+    toast(error ? 'No se pudo: ' + error.message : 'Maya guarda el resumen y borra la conversación.'); despues && despues();
   };
   document.querySelectorAll('[data-fd-si],[data-fd-no]').forEach(x => x.onclick = async () => {
     const si = !!x.dataset.fdSi, id = x.dataset.fdSi || x.dataset.fdNo;
@@ -1144,7 +1202,7 @@ function activarChatFundadores(despues) {
 function escucharFundadora() {
   if (S.canalFd || S.yo.rol !== 'fundador') return;
   S.canalFd = sb.channel('cge-fundadora').on('postgres_changes', { event: '*', schema: 'public', table: 'fundadora' }, p => {
-    if (p.eventType === 'INSERT' && p.new.rol === 'alcion') avisar('Alción de fundadores', String(p.new.texto).slice(0, 90), null, { vista: 'plataforma' });
+    if (p.eventType === 'INSERT' && p.new.rol === 'alcion') avisar('Maya', String(p.new.texto).slice(0, 90), null, { vista: 'plataforma' });
     if (S.vista === 'plataforma' && !tecleando()) vPlataforma();
   }).subscribe();
 }
@@ -1256,7 +1314,7 @@ function textoResultado(r) { return `Mira «${r.titulo}»${r.tipo ? ` (${r.tipo}
 function avisar(titulo, cuerpo, clave, destino) {
   if (yaAvisado(titulo + '|' + cuerpo)) return;
   // 2.0.36: en segundo plano, lo que la laptop ya avisa por Firebase no se repite aquí
-  if (S.enFondo && S.pushListo && /^(Alción pide tu sí|Valida una pieza|Nueva propuesta|Listo ·|No se pudo|Cliente creado|Alción de fundadores)/.test(titulo)) return;
+  if (S.enFondo && S.pushListo && /^(Alción pide tu sí|Valida una pieza|Nueva propuesta|Listo ·|No se pudo|Cliente creado|Maya)/.test(titulo)) return;
   try { Sonidos.sonar(/no se pudo|error|fall/i.test(titulo) ? 'negativo' : (/lista|creado|aprobad/i.test(titulo) ? 'positivo' : 'aviso')); } catch (e) { }
   try {
     if (P.LocalNotifications) { const id = idAviso++; if (clave) AVISOS[clave] = id; return P.LocalNotifications.schedule({ notifications: [{ id, channelId: 'alcion-galactico', title: titulo, body: cuerpo, extra: { destino: destino || null } }] }); }
