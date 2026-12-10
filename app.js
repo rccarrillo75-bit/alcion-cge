@@ -482,8 +482,30 @@ function detalleFases(n) {
     return `${NOM_FORMATO[k]}: ${rotuloEscalon(e)}, ${cuenta}`;
   }).join(' · ');
 }
+// 2.0.44 (Raúl: «Hoy no funciona, solo sale Cargando»): la etiqueta de cada cliente en Hoy. La 2.0.40 cambió las fases
+// por escalones y borró rotuloFase, pero Hoy la seguía llamando: con cualquier cliente que mostrar, Hoy se caía y quedaba
+// en «Cargando…». Dice lo mismo que la computadora (fases.resumen): el escalón 1 si todavía no se entendió al cliente; si
+// no, el más bajo de sus formatos (el más cauteloso); sin formatos todavía, el 2.
+function rotuloRuta(n) {
+  const filas = Array.isArray(S.ruta) ? S.ruta.filter(f => f.negocio === (n && n.id)) : [];
+  const todos = filas.find(f => f.formato === 'todos');
+  if (todos && Number(todos.escalon) === 1) return rotuloEscalon(1);
+  let es = filas.filter(f => NOM_FORMATO[f.formato]).map(f => Number(f.escalon)).filter(Boolean);
+  if (!es.length) es = Object.entries(((n && n.fases) || {})._conteo || {}).filter(([k]) => NOM_FORMATO[k]).map(([, v]) => escalonDe(v));
+  return rotuloEscalon(es.length ? Math.min(...es) : 2);
+}
 const INFO_BARRA = 'Barra de color = cliente. ✦ entendido · ✦✦ hecho y aprobado, falta programar · ✦✦✦ completo (sale de Hoy).';
+// 2.0.44: si Hoy no se puede dibujar, lo dice con «Reintentar» en vez de quedarse en «Cargando…» para siempre.
 async function pintarInicio() {
+  try { await pintarHoy(); }
+  catch (e) {
+    console.error('Hoy', e);
+    const esp = $('#i-espera'); if (!esp) return;
+    esp.innerHTML = '<p class="vacio">No pude mostrar Hoy. Toca «Reintentar». Si vuelve a pasar, avísanos con una captura.</p><div class="fila" style="justify-content:center"><button class="btn" id="i-reintentar">Reintentar</button></div>';
+    $('#i-reintentar').onclick = () => { esp.innerHTML = '<p class="vacio">Cargando…</p>'; pintarInicio(); };
+  }
+}
+async function pintarHoy() {
   const [ap, rs, oc, pr, ru] = await Promise.all([
     sb.from('aprobaciones').select('*').eq('estado', 'esperando').order('creada', { ascending: false }),
     sb.from('resultados').select('*').eq('estado', 'por_aprobar').order('creado', { ascending: false }).limit(40),
@@ -524,7 +546,7 @@ async function pintarInicio() {
     if (g.oc.length) dentro += '<h3>Trabajando</h3>' + g.oc.map(tarjetaOrden).join('');
     if (g.pr.length) dentro += `<h3>Alción propone · tú decides</h3><p class="muted peq">«Me gusta» la convierte en encargo para producir; no publica nada.</p>` + (await Promise.all(g.pr.map(tarjetaPropuesta))).join('');
     html += `<details class="franja" data-neg="${h(g.n.id)}" style="--c:${colorNeg(g.n.id)}" ${actual ? 'open' : ''}>
-      <summary><span class="f-barra"></span><span class="f-nom">${h(g.n.nombre)}</span><small class="${actual ? 'muted' : 'senal'}">${actual ? h(cuenta || 'nada pendiente') : '● ' + h(cuenta)}</small><small class="chip">${h(rotuloFase(g.n))}</small></summary>${dentro}</details>`;
+      <summary><span class="f-barra"></span><span class="f-nom">${h(g.n.nombre)}</span><small class="${actual ? 'muted' : 'senal'}">${actual ? h(cuenta || 'nada pendiente') : '● ' + h(cuenta)}</small><small class="chip">${h(rotuloRuta(g.n))}</small></summary>${dentro}</details>`;
   }
   if (!grupos.length) html += '<p class="vacio">Nada necesita algo de ti ahora. Lo aprobado que espera turno sigue solo en Órdenes.</p>';
   setTimeout(campana, 0);
@@ -1478,7 +1500,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.0.44';
+const VERSION_APP = '2.0.45';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
