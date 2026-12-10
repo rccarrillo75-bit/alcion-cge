@@ -13,6 +13,12 @@
 </head>
 <body>
 <div class="cielo" aria-hidden="true"></div>
+<!-- 2.0.49: mientras conecta, o si la nube no contesta, la pantalla lo dice (antes quedaba solo el fondo) -->
+<div id="sin-nube" class="pantalla" hidden>
+  <h1>Alción</h1>
+  <p id="sn-texto" class="muted">Conectando con la nube…</p>
+  <button type="button" class="btn" id="sn-reintentar" hidden>Reintentar</button>
+</div>
 <div id="entrar" class="pantalla" hidden>
   <svg class="pleyades" viewBox="0 0 220 150" aria-hidden="true">
     <line x1="58" y1="40" x2="84" y2="70"/><line x1="84" y1="70" x2="112" y2="78"/><line x1="112" y1="78" x2="150" y2="74"/>

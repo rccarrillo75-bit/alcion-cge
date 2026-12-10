@@ -3,7 +3,16 @@
 // las reglas por filas del proyecto: solo las dos cuentas de la lista pueden leer o escribir.
 'use strict';
 const CFG = { url: 'https://bpfguyblnughopmrfyqn.supabase.co', clave: 'sb_publishable_mhAAtqKjpYlHtBlwETIzUw_YCixU7r5' };
-const sb = supabase.createClient(CFG.url, CFG.clave, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
+// 2.0.49 (10-dic, «se quedó pegado en el fondo»): un pedido a la nube que no contesta se corta a los 20 s. Antes, con
+// una red que se traga los paquetes, la sesión esperaba para siempre y la app quedaba solo con el fondo.
+const ESPERA_NUBE = 20000;
+function fetchConTiempo(url, op = {}) {
+  if (op.signal || !/\/(auth|rest)\/v1\//.test(String((url && url.url) || url))) return fetch(url, op);
+  const c = new AbortController(), t = setTimeout(() => c.abort(), ESPERA_NUBE);
+  return fetch(url, { ...op, signal: c.signal }).finally(() => clearTimeout(t))
+    .catch(e => { if (!S.usuario) sinNube('sin-red'); throw e; });   // al arrancar: lo dice al primer intento fallido
+}
+const sb = supabase.createClient(CFG.url, CFG.clave, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false }, global: { fetch: fetchConTiempo } });
 const CAP = window.Capacitor;
 const P = (CAP && CAP.Plugins) || {};
 const NATIVO = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
@@ -21,9 +30,32 @@ const nombreNegocio = id => (S.negocios.find(n => n.id === id) || {}).nombre || 
 const num = v => v == null ? '—' : Number(v).toLocaleString('es');
 
 // ---------- Entrar ----------
+// 2.0.49: «Conectando con la nube…» si tarda, y si la nube no contesta, lo dice con «Reintentar» (la sesión sigue
+// guardada). Antes no se veía nada más que el fondo, y sin red mostraba «Entrar» como si se hubiera cerrado la sesión.
+const errorDeRed = e => !!e && (e.name === 'AuthRetryableFetchError' || e.name === 'AbortError' || e.status === 0 ||
+  /fetch|network|red|abort|tiempo|timed? ?out|load failed/i.test(String(e.message || e)));
+function sinNube(modo) {
+  const p = $('#sin-nube'); if (!p) return;
+  p.hidden = !modo;
+  if (!modo) return;
+  $('#sn-texto').textContent = modo === 'sin-red'
+    ? 'No logro conectar con la nube. Revisa que el teléfono tenga internet (wifi o datos) y que una VPN no esté bloqueando esta app, y toca «Reintentar». Tu sesión sigue guardada.'
+    : 'Conectando con la nube…';
+  $('#sn-reintentar').hidden = modo !== 'sin-red';
+}
+$('#sn-reintentar').onclick = () => location.reload();
 async function iniciar() {
-  const { data } = await sb.auth.getSession();
-  if (data.session) return abrir(data.session.user);
+  const aviso = setTimeout(() => { if ($('#sin-nube').hidden) sinNube('conectando'); }, 1500);
+  let r;
+  try {
+    r = await Promise.race([sb.auth.getSession(),
+      new Promise((_, no) => setTimeout(() => no(new Error('tiempo de espera')), ESPERA_NUBE + 15000))]);
+  } catch (e) { clearTimeout(aviso); return sinNube('sin-red'); }
+  clearTimeout(aviso);
+  const { data, error } = r || {};
+  if (data && data.session) { sinNube(null); return abrir(data.session.user); }
+  if (errorDeRed(error)) return sinNube('sin-red');
+  sinNube(null);
   $('#entrar').hidden = false;
 }
 $('#f-entrar').onsubmit = async e => {
@@ -41,7 +73,11 @@ $('#b-olvide').onclick = async () => {
   const { error } = await sb.auth.resetPasswordForEmail(correo, { redirectTo: WEB });
   err.className = error ? 'bad' : 'ok';
   err.textContent = error ? 'No se pudo enviar: ' + errorNube(error)
-    : 'Te enviamos un correo. Ábrelo en este mismo teléfono y toca el enlace: aquí podrás elegir tu contraseña nueva.';
+    // 2.0.49 (Raúl, 10-dic: «el botón de recuperar contraseña no envía correo, es falso»): la nube responde «listo»
+    // también cuando ese correo no tiene cuenta (por seguridad no lo dice), así que el aviso lo explica
+    : 'Listo. Si ese correo tiene una cuenta en Alción, te llega un correo en unos minutos (mira también en Spam o Promociones). '
+      + 'Ábrelo en este mismo teléfono y toca el enlace: aquí eliges tu contraseña nueva. Si no llega, tu cuenta usa otro correo: '
+      + 'prueba con el que usaste al entrar la primera vez.';
 };
 // 2.0.31: al confirmar el correo de la invitación, la página dice qué hacer en vez de quedarse muda
 if (/type=signup|error_code=/.test(location.hash)) {
@@ -1624,7 +1660,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.0.48';
+const VERSION_APP = '2.0.49';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
