@@ -1473,9 +1473,18 @@ function formularioUsuario(cuenta, editar) {
   pintar(); if (!d.open) d.showModal();
 }
 
-async function compartirInvitacion(cuenta, correo, codigo, rol) {
-  const texto = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`
-    + `CÓMO TENER LA APP\n`
+const GUIA = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
+const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
+function textoInvitacion(cuenta, correo, codigo, rol) {
+  const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
+  if (ROLES_QUE_INSTALAN.includes(rol)) return cabeza + `CÓMO INSTALARLA\n`
+    + `Sigue la guía paso a paso: te lleva de la mano en tu computadora con Windows (y en tu teléfono, si lo usas), sin escribir comandos: ${GUIA}\n`
+    + `Ábrela primero en la computadora: ahí descargas Cognisium para Windows y después un QR te pasa al teléfono.\n\n`
+    + `CÓMO ENTRAR\n`
+    + `La primera vez que la app te pida tu cuenta (en la computadora, en «Preparar este equipo»; en el teléfono, con «Tengo invitación»), escribe este mismo correo: ${correo}, este código: ${codigo} y una contraseña nueva.\n`
+    + `Si te llega un correo de confirmación, ábrelo y toca el enlace (si después ves una página de error, no pasa nada: ya quedó confirmado).\n\n`
+    + `El código vence en 7 días.`;
+  return cabeza + `CÓMO TENER LA APP\n`
     + `Todo está aquí, siempre en su última versión: ${DESCARGAS}\n`
     + `• iPhone: abre ${WEB} en Safari, toca Compartir (el cuadrito con la flecha) → «Añadir a pantalla de inicio» → Añadir.\n`
     + `• Android: toca «Descargar Alción para Android», abre el archivo y toca Instalar; si te pregunta por «apps desconocidas», dale permiso solo a esa vez.\n`
@@ -1483,6 +1492,9 @@ async function compartirInvitacion(cuenta, correo, codigo, rol) {
     + `CÓMO ENTRAR\n1) Abre la app y toca «Tengo invitación».\n`
     + `2) Escribe este mismo correo: ${correo}, este código: ${codigo} y una contraseña nueva.\n`
     + `3) Te llega un correo de confirmación: ábrelo en el mismo teléfono y toca el enlace (si después ves una página de error, no pasa nada: ya quedó confirmado). Vuelve a la app y entra con tu correo y contraseña.\n\nEl código vence en 7 días.`;
+}
+async function compartirInvitacion(cuenta, correo, codigo, rol) {
+  const texto = textoInvitacion(cuenta, correo, codigo, rol);
   const d = $('#d-alta');
   d.innerHTML = `<h2>Invitación lista</h2><p class="peq">Envíale este mensaje a <b>${h(correo)}</b> por WhatsApp o correo. Sin el código no puede entrar.</p>
     <div class="card peq" style="white-space:pre-wrap">${h(texto)}</div>
