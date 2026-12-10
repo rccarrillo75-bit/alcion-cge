@@ -1473,12 +1473,13 @@ function formularioUsuario(cuenta, editar) {
   pintar(); if (!d.open) d.showModal();
 }
 
-const GUIA = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
+// 2.0.42: se llama GUIA_INSTALACION porque GUIA ya es de guia.js; los scripts comparten nombres y uno repetido no deja arrancar la app
+const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
   if (ROLES_QUE_INSTALAN.includes(rol)) return cabeza + `CÓMO INSTALARLA\n`
-    + `Sigue la guía paso a paso: te lleva de la mano en tu computadora con Windows (y en tu teléfono, si lo usas), sin escribir comandos: ${GUIA}\n`
+    + `Sigue la guía paso a paso: te lleva de la mano en tu computadora con Windows (y en tu teléfono, si lo usas), sin escribir comandos: ${GUIA_INSTALACION}\n`
     + `Ábrela primero en la computadora: ahí descargas Cognisium para Windows y después un QR te pasa al teléfono.\n\n`
     + `CÓMO ENTRAR\n`
     + `La primera vez que la app te pida tu cuenta (en la computadora, en «Preparar este equipo»; en el teléfono, con «Tengo invitación»), escribe este mismo correo: ${correo}, este código: ${codigo} y una contraseña nueva.\n`
