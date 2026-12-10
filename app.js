@@ -1001,7 +1001,7 @@ async function vMetricasPintar(m) {
   else {
     const crec = d.crecimiento_pct != null ? `${d.crecimiento_pct > 0 ? '+' : ''}${d.crecimiento_pct}%` : `+${num(d.seguidores_nuevos)}`;
     html += `<div class="kpis">
-      <div class="kpi"><span>Crecimiento</span><b>${crec}</b><span>${d.crecimiento_pct != null ? 'seguidores nuevos vs. semana anterior' : 'seguidores nuevos · ' + h(d.periodo || '')}</span></div>
+      <div class="kpi"><span>Crecimiento</span><b>${crec}</b><span>${d.crecimiento_pct != null ? 'seguidores nuevos vs. semana anterior' : 'seguidores nuevos' + (d.periodo ? ' · ' + h(d.periodo) : '')}</span></div>
       <div class="kpi"><span>Alcance y vistas</span><b>${num(d.alcance)}</b><span>${h(d.periodo || '')}</span></div>
       <div class="kpi"><span>Comentarios</span><b>${num(d.comentarios)}</b><span>${num(d.me_gusta)} me gusta</span></div>
       <div class="kpi"><span>Conversaciones</span><b>${num(d.conversaciones_30d)}</b><span>${d.conversaciones_cambio_pct != null ? (d.conversaciones_cambio_pct > 0 ? '+' : '') + d.conversaciones_cambio_pct + '% vs. mes anterior' : 'últimos 30 días'}</span></div>
@@ -1031,7 +1031,7 @@ async function vMetricasPintar(m) {
     if ((d.sugerencias || []).length) html += `<h2>Optimizaciones sugeridas</h2><div class="card">${d.sugerencias.map(s => `<div style="display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)"><span style="font-size:20px">${{ conectar: '🔗', publicar: '📅', repartir: '⚖️', probar: '🌱', medir: '📊' }[s.tipo] || '💡'}</span><span>${h(s.texto)}</span></div>`).join('')}
       <div class="fila" style="margin-top:10px"><button class="ghost" id="m-sug">Que Alción me ayude con esto</button></div></div>`;
     if (d.vistas_por_publicacion && !d.vistas_por_publicacion.disponible) html += `<details class="peq card"><summary class="muted">¿Y las vistas de cada publicación?</summary><p class="muted" style="margin:6px 0">${h(d.vistas_por_publicacion.por_que)}</p><p class="muted" style="margin:0">${h(d.vistas_por_publicacion.senal)}</p></details>`;
-    html += `<p class="muted peq">Fuentes: ${h((d.fuentes || []).join(' · '))}. Actualizado ${hace(ult[S.negocio].actualizado)}.</p>`;
+    html += `<p class="muted peq">${(d.fuentes || []).length ? 'Fuentes: ' + h(d.fuentes.join(' · ')) + '. ' : ''}Actualizado ${hace(ult[S.negocio].actualizado)}.</p>`;
   }
   html += `<h2>Toda la agencia</h2><div class="kpis">
     <div class="kpi"><span>Seguidores nuevos</span><b>${num(suma('seguidores_nuevos'))}</b><span>${todos.length} negocios</span></div>
@@ -1607,7 +1607,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.0.46';
+const VERSION_APP = '2.0.47';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
