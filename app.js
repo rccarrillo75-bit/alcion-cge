@@ -1253,6 +1253,7 @@ function vAjustes() {
       <div class="fila"><button class="btn" id="a-usuarios"${S.yo.legado ? ' disabled' : ''}>Usuarios y permisos</button></div></div>` : ''}
     ${esAdmin() ? `<h2>Uso de Alción por orden</h2><div class="card peq" id="a-uso">${usoPorOrden((S.equipo && S.equipo.uso || {}).por_orden)}</div>` : ''}
     ${esAdmin() ? `<h2>Presupuesto de investigación</h2><div class="card" id="a-presupuesto"><span class="muted peq">Cargando…</span></div>` : ''}
+    <h2>Versión</h2><div class="card" id="a-version">Tienes la versión <b>${h(VERSION_APP)}</b>.</div>
     <h2>Recorridos</h2><div class="card"><p class="peq muted" style="margin-top:0">Te muestro la app paso a paso: toca aquí, mira allá.</p>
       <div class="fila"><button class="ghost" id="g-ver">Recorrido completo</button><button class="ghost" id="g-nov">Novedades de esta versión</button><a class="ghost" href="instalacion.html" target="_blank" rel="noopener" style="display:inline-block;text-decoration:none;text-align:center">Guía de instalación</a></div></div>
     <h2>Apariencia</h2><div class="card"><label for="a-tema" class="peq muted">Tema (como en la computadora)</label>
@@ -1475,6 +1476,9 @@ function formularioUsuario(cuenta, editar) {
 
 // 2.0.42: se llama GUIA_INSTALACION porque GUIA ya es de guia.js; los scripts comparten nombres y uno repetido no deja arrancar la app
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
+// 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
+// cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
+const VERSION_APP = '2.0.44';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;

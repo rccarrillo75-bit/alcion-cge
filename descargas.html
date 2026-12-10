@@ -17,6 +17,7 @@ h1{font-size:24px;margin:0}p.sub{color:var(--muted);margin:4px 0 20px}
 a.btn{display:block;text-align:center;background:var(--mint2);color:#06231b;font-weight:700;text-decoration:none;
  border-radius:12px;padding:13px 14px}
 small{color:var(--muted)}
+.ver{margin:8px 0 0;text-align:center}
 .guia{display:block;text-decoration:none;color:var(--text);background:var(--panel);border:1px solid var(--mint2);border-radius:16px;
  padding:14px 16px;margin:0 0 18px;box-shadow:0 0 0 2px var(--mint2) inset}.guia b{display:block;color:var(--mint);font-size:18px}
 </style></head><body><main>
@@ -30,6 +31,7 @@ small{color:var(--muted)}
  <ol><li>Descarga la app.</li><li>Ábrela. Si el teléfono lo pide, permite «instalar apps desconocidas» solo esta vez.</li>
  <li>Entra con «Tengo invitación»: tu correo, el código y una contraseña nueva.</li></ol>
  <a class="btn" href="https://github.com/rccarrillo75-bit/alcion-cge/releases/latest/download/Alcion-CGE.apk">Descargar Alción para Android</a>
+ <p class="ver" data-ultima hidden><small></small></p>
 </section>
 
 <section class="op" id="iphone" data-so="iphone">
@@ -45,6 +47,7 @@ small{color:var(--muted)}
  <h2>Computadora con Windows</h2>
  <ol><li>Descarga el instalador y ábrelo.</li><li>La app se abre sola en «Preparar este equipo»: te dice qué falta y lo instala con un solo «Sí».</li></ol>
  <a class="btn" href="https://github.com/rccarrillo75-bit/alcion-cge/releases/latest/download/Cognisium-Instalador.exe">Descargar Cognisium para Windows</a>
+ <p class="ver" data-ultima hidden><small></small></p>
 </section>
 
 <section class="op" id="mac" data-so="mac">
@@ -61,5 +64,10 @@ small{color:var(--muted)}
  var el=so&&document.getElementById(so);if(!el)return;
  el.classList.add('tuya');el.querySelector('.tag').hidden=false;el.parentNode.insertBefore(el,document.querySelector('.op'));
 })();
+// 2.0.44: cada botón dice qué versión baja; el archivo siempre se llama igual
+fetch('https://api.github.com/repos/rccarrillo75-bit/alcion-cge/releases/latest',{headers:{Accept:'application/vnd.github+json'}})
+ .then(function(r){return r.ok?r.json():null}).then(function(j){var t=String(j&&j.tag_name||'');if(!/^v?\d+\.\d+\.\d+$/.test(t))return;var v=t.replace(/^v/,'');
+  [].forEach.call(document.querySelectorAll('[data-ultima]'),function(p){p.querySelector('small').textContent='Versión '+v+', la última. El archivo siempre se llama igual.';p.hidden=false})})
+ .catch(function(){});
 </script>
 </body></html>

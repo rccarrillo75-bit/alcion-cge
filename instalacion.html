@@ -102,6 +102,13 @@ const SO=/Android/i.test(ua)?'android':(/iPhone|iPad|iPod/i.test(ua)||ipad)?'iph
 const aparato=()=>E.aparato||(SO?'tel':'pc');
 const wa=t=>'https://wa.me/?text='+encodeURIComponent(t);
 const PR={};
+// 2.0.44: el archivo se llama siempre igual para que el enlace no
+// cambie nunca; el botón dice qué versión baja, leída de la última publicación. Sin internet o sin respuesta, dice
+// «siempre la última versión», como antes.
+let ULTIMA='';
+const API_ULTIMA=WIN.replace(/^https:\/\/github\.com\//,'https://api.github.com/repos/').replace(/\/releases\/latest\/download\/.*$/,'/releases/latest');
+const versionDe=tag=>/^v?\d+\.\d+\.\d+$/.test(String(tag||''))?String(tag).replace(/^v/,''):'';
+const subUltima=()=>ULTIMA?'versión '+ULTIMA+', la última':'siempre la última versión';
 // 2.0.43: cada «toca …» de la app tiene su botón aparte. Dentro de Cognisium te lleva al lugar y lo ilumina;
 // en el navegador no puede llegar a la app, así que el paso dice dónde abrir la guía para tenerlos.
 const IR={conectar:'Conectar',comprobar:'Comprobar todas',ghl:'Credenciales por cliente',meta:'Credenciales de Meta',
@@ -124,7 +131,7 @@ const P=[
  {id:'pc',ico:'💻',tit:'Instala Alción en tu computadora',res:'Descargar y abrir',min:'3 min',en:'pc',bloques:[
   {t:'enapp'},
   {t:'solo',en:'pc',bloques:[
-   {t:'boton',x:'Descargar Cognisium para Windows',sub:'Cognisium-Instalador.exe · siempre la última versión',url:WIN},
+   {t:'boton',x:'Descargar Cognisium para Windows',sub:'Cognisium-Instalador.exe',ultima:true,url:WIN},
    {t:'lista',num:true,items:['Toca el botón. Se baja **Cognisium-Instalador.exe**.',
     'Si el navegador pregunta, elige **Conservar** o **Guardar**.',
     'Ábrelo desde **Descargas**. Si Windows muestra «**Windows protegió su PC**», toca **Más información** y después **Ejecutar de todas formas**.',
@@ -200,11 +207,11 @@ function bloque(b,p,k){
  if(b.t==='tip')return `<p class="tip">${fmt(b.x)}</p>`+irB(b.ir);
  if(b.t==='aviso')return `<div class="aviso">${fmt(b.x)}</div>`+irB(b.ir);
  if(b.t==='lista')return `<div class="lista ${b.num?'num':''}">`+b.items.map((it,j)=>{const c=k+'-'+j,o=typeof it==='string'?{x:it}:it;return `<label class="chk"><input type="checkbox" data-chk="${c}" ${E.chk[c]?'checked':''}><span class="cq"></span><span>${fmt(o.x)}</span></label>`+irB(o.ir)}).join('')+'</div>';
- if(b.t==='boton')return `<a class="grande" href="${h(b.url)}"><span class="gi">⬇</span><span><b>${h(b.x)}</b><small>${h(b.sub||'')}</small></span></a>`;
+ if(b.t==='boton')return `<a class="grande" href="${h(b.url)}"><span class="gi">⬇</span><span><b>${h(b.x)}</b><small>${h((b.sub||'')+(b.ultima?' · '+subUltima():''))}</small></span></a>`;
  if(b.t==='enapp')return escritorio?'<div class="enapp">✓ Ya estás dentro de Alción en tu computadora: este paso está hecho.</div>':'';
  if(b.t==='compartir')return `<div class="acc"><button class="btn s" data-copiar="${h(b.url)}">Copiar el enlace</button><a class="btn s" href="${h(wa(b.texto))}" target="_blank" rel="noopener">Enviármelo por WhatsApp</a></div>`;
  if(b.t==='qr')return `<div class="qr"><div class="qrimg">${document.getElementById('qrt').innerHTML}</div><div><b>Escanéalo con tu teléfono</b><p>${fmt(b.x)}</p></div></div>`;
- if(b.t==='os'){const A=`<div><h3>Android</h3><a class="grande" href="${h(APK)}"><span class="gi">⬇</span><span><b>Descargar Alción para Android</b><small>siempre la última versión</small></span></a><p>Ábrelo y toca **Instalar**. Si te pregunta por «apps desconocidas», dale permiso solo esta vez.</p></div>`.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>'),
+ if(b.t==='os'){const A=`<div><h3>Android</h3><a class="grande" href="${h(APK)}"><span class="gi">⬇</span><span><b>Descargar Alción para Android</b><small>Alcion-CGE.apk · ${h(subUltima())}</small></span></a><p>Ábrelo y toca **Instalar**. Si te pregunta por «apps desconocidas», dale permiso solo esta vez.</p></div>`.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>'),
   I=`<div><h3>iPhone</h3><a class="grande" href="${h(WEB)}" target="_blank" rel="noopener"><span class="gi">↗</span><span><b>Abrir Alción en Safari</b><small>se instala desde el navegador</small></span></a><p>Toca <b>Compartir</b> (el cuadrito con la flecha) → <b>Añadir a pantalla de inicio</b> → <b>Añadir</b>.</p></div>`;
   return `<div class="os">${SO==='iphone'?I+A:A+I}</div>`}
  if(b.t==='detalle')return `<details><summary>${h(b.x)}</summary>${b.bloques.map((x,j)=>bloque(x,p,k+'.'+j)).join('')}</details>`;
@@ -256,4 +263,6 @@ try{const t=localStorage.getItem(K+'-tema');if(t)document.documentElement.datase
 // llegó por el QR de la guía de la computadora: lo de allá ya está hecho
 if(location.hash==='#telefono'){if(!resueltos())['antes','pc','preparar'].forEach(i=>E.hecho[i]=true);E.abierto='tel';guardar()}else if(E.abierto===null&&!resueltos())E.abierto='antes';
 pintar();if(location.hash==='#telefono')setTimeout(()=>{const s=document.getElementById('p-tel');if(s)s.scrollIntoView({block:'start'})},60);
+// 2.0.44: los botones de descarga dicen qué versión bajan; el archivo siempre se llama igual
+fetch(API_ULTIMA,{headers:{Accept:'application/vnd.github+json'}}).then(r=>r.ok?r.json():null).then(j=>{const v=versionDe(j&&j.tag_name);if(v&&v!==ULTIMA){ULTIMA=v;pintar()}}).catch(()=>{});
 </script></body></html>
