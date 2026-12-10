@@ -1,0 +1,62 @@
+<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Instalar Alción · Cognisium Growth Engine</title>
+<meta name="description" content="Descargas siempre al día: la app Alción para Android y iPhone, y Cognisium para la computadora con Windows.">
+<link rel="icon" href="icono-192.png">
+<style>
+:root{--bg:#0b1714;--panel:#10241f;--line:#1f4a3f;--text:#e8f6f1;--muted:#8fb3a8;--mint:#8ff0c8;--mint2:#4fd6a8}
+@media (prefers-color-scheme:light){:root{--bg:#eef6f3;--panel:#fff;--line:#cfe5dc;--text:#0f2a24;--muted:#4c6b62;--mint:#0f8a68;--mint2:#0f8a68}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:17px/1.55 'Segoe UI',system-ui,sans-serif}
+main{max-width:560px;margin:0 auto;padding:26px 18px 40px}
+.marca{display:flex;gap:12px;align-items:center;margin-bottom:6px}.marca img{width:52px;height:52px;border-radius:13px}
+h1{font-size:24px;margin:0}p.sub{color:var(--muted);margin:4px 0 20px}
+.op{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px 16px 14px;margin:0 0 14px}
+.op.tuya{border-color:var(--mint2);box-shadow:0 0 0 2px var(--mint2) inset}
+.op h2{font-size:18px;margin:0 0 4px}.op .tag{font-size:12px;color:var(--mint);font-weight:700;letter-spacing:.3px}
+.op ol{margin:8px 0 12px;padding-left:20px;color:var(--muted)}
+a.btn{display:block;text-align:center;background:var(--mint2);color:#06231b;font-weight:700;text-decoration:none;
+ border-radius:12px;padding:13px 14px}
+small{color:var(--muted)}
+</style></head><body><main>
+<div class="marca"><img src="icono-192.png" alt=""><div><h1>Instalar Alción</h1></div></div>
+<p class="sub">Siempre la última versión. Para entrar necesitas tu invitación (correo y código).</p>
+
+<section class="op" id="android" data-so="android">
+ <span class="tag" hidden>TU TELÉFONO</span>
+ <h2>Teléfono Android</h2>
+ <ol><li>Descarga la app.</li><li>Ábrela. Si el teléfono lo pide, permite «instalar apps desconocidas» solo esta vez.</li>
+ <li>Entra con «Tengo invitación»: tu correo, el código y una contraseña nueva.</li></ol>
+ <a class="btn" href="https://github.com/rccarrillo75-bit/alcion-cge/releases/latest/download/Alcion-CGE.apk">Descargar Alción para Android</a>
+</section>
+
+<section class="op" id="iphone" data-so="iphone">
+ <span class="tag" hidden>TU TELÉFONO</span>
+ <h2>iPhone</h2>
+ <ol><li>Abre la app en Safari.</li><li>Toca Compartir y después «Añadir a pantalla de inicio».</li>
+ <li>Entra con «Tengo invitación»: tu correo, el código y una contraseña nueva.</li></ol>
+ <a class="btn" href="https://rccarrillo75-bit.github.io/alcion-cge/">Abrir Alción en Safari</a>
+</section>
+
+<section class="op" id="windows" data-so="windows">
+ <span class="tag" hidden>TU COMPUTADORA</span>
+ <h2>Computadora con Windows</h2>
+ <ol><li>Descarga el instalador y ábrelo.</li><li>La app se abre sola en «Preparar este equipo»: te dice qué falta y lo instala con un solo «Sí».</li></ol>
+ <a class="btn" href="https://github.com/rccarrillo75-bit/alcion-cge/releases/latest/download/Cognisium-Instalador.exe">Descargar Cognisium para Windows</a>
+</section>
+
+<section class="op" id="mac" data-so="mac">
+ <span class="tag" hidden>TU COMPUTADORA</span>
+ <h2>Mac</h2>
+ <p><small>La versión para Mac llega después de esta beta. Mientras tanto, en la Mac puedes usar Alción desde el navegador:</small></p>
+ <a class="btn" href="https://rccarrillo75-bit.github.io/alcion-cge/">Abrir Alción en el navegador</a>
+</section>
+<p><small>¿Dudas? La guía completa está en <a href="instalacion.html" style="color:var(--mint)">la guía de instalación</a>.</small></p>
+</main>
+<script>
+(function(){
+ var ua=navigator.userAgent||'',so=/android/i.test(ua)?'android':/iphone|ipad|ipod/i.test(ua)||(/macintosh/i.test(ua)&&navigator.maxTouchPoints>1)?'iphone':/windows/i.test(ua)?'windows':/macintosh/i.test(ua)?'mac':'';
+ var el=so&&document.getElementById(so);if(!el)return;
+ el.classList.add('tuya');el.querySelector('.tag').hidden=false;el.parentNode.insertBefore(el,document.querySelector('.op'));
+})();
+</script>
+</body></html>

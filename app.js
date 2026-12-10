@@ -40,7 +40,7 @@ $('#b-olvide').onclick = async () => {
   if (!correo) return;
   const { error } = await sb.auth.resetPasswordForEmail(correo, { redirectTo: WEB });
   err.className = error ? 'bad' : 'ok';
-  err.textContent = error ? 'No se pudo enviar: ' + error.message
+  err.textContent = error ? 'No se pudo enviar: ' + errorNube(error)
     : 'Te enviamos un correo. Ábrelo en este mismo teléfono y toca el enlace: aquí podrás elegir tu contraseña nueva.';
 };
 // 2.0.31: al confirmar el correo de la invitación, la página dice qué hacer en vez de quedarse muda
@@ -64,7 +64,7 @@ $('#f-nueva').onsubmit = async e => {
   e.preventDefault(); const err = $('#e-nueva'); err.textContent = '';
   if ($('#n-clave').value !== $('#n-clave2').value) { err.textContent = 'Las dos contraseñas no son iguales.'; return; }
   const { data, error } = await sb.auth.updateUser({ password: $('#n-clave').value });
-  if (error) { err.textContent = 'No se pudo guardar: ' + error.message; return; }
+  if (error) { err.textContent = 'No se pudo guardar: ' + errorNube(error); return; }
   $('#entrar').hidden = true; abrir(data.user);
 };
 
@@ -88,9 +88,18 @@ $('#f-invitacion').onsubmit = async e => {
 
 // ---------- 2.0.13: quién soy (fundador, admin o colaborador) y qué puedo hacer en cada negocio ----------
 async function cargarPerfil() {
-  S.yo = { rol: 'fundador', legado: true, permisos: {}, correos: {} };      // nube sin la migración 2.0.13: como antes
-  const { data, error } = await sb.from('miembros').select('id,rol,cuenta,estado').eq('user_id', S.usuario.id);
-  if (error || !data || !data.length) return;
+  // 2.0.40 (anexo B, 10): si no se puede leer el perfil, NUNCA se supone fundador. Se reintenta dos veces y, si sigue
+  // fallando, la app no muestra nada hasta saber quién eres (pantalla con «Reintentar»).
+  S.yo = { rol: 'sin_perfil', legado: false, permisos: {}, correos: {} };
+  let data = null, error = null;
+  for (const espera of [0, 1500, 4000]) {
+    if (espera) await new Promise(r => setTimeout(r, espera));
+    try { ({ data, error } = await sb.from('miembros').select('id,rol,cuenta,estado').eq('user_id', S.usuario.id)); }
+    catch (e) { error = e; }
+    if (!error) break;
+  }
+  if (error) return;
+  if (!data || !data.length) { S.yo = { rol: 'sin_acceso', motivo: 'sin_cuenta', legado: false, permisos: {}, correos: {} }; return; }
   const orden = { fundador: 0, admin: 1, colaborador: 2, taller: 3 };
   const m = data.filter(x => x.estado === 'activo').sort((a, b) => (orden[a.rol] ?? 9) - (orden[b.rol] ?? 9))[0];
   if (!m) { S.yo = { rol: 'sin_acceso', legado: false, permisos: {}, correos: {} }; return; }
@@ -102,14 +111,50 @@ async function cargarPerfil() {
     const { data: gente } = await sb.from('miembros').select('user_id,correo');
     (gente || []).forEach(x => { S.yo.correos[x.user_id] = x.correo; });
   }
-  $('#nav-plataforma').hidden = m.rol !== 'fundador';
 }
 const esAdmin = () => ['fundador', 'admin'].includes((S.yo || {}).rol);
+// 2.0.40 (arreglo 9): una versión de Maya está «publicada» solo con la confirmación de la laptop (accion.resultado)
+function estadoPublicacion(x) {
+  const r = (x.accion || {}).resultado;
+  if (r === 'publicada') return '✓ Publicada: la laptop lo confirmó';
+  if (r === 'error') return '⚠ No se publicó: mira la respuesta de Maya';
+  if (x.ejecutada) return Date.now() - new Date(x.ejecutada) > 4 * 36e5 ? '✓ Aprobada · sin confirmación de la laptop: mira la respuesta de Maya' : '⏳ Aprobada · publicando (la laptop avisa al terminar)';
+  return '✓ Aprobada · lista para publicar';
+}
 function puede(permiso, negocio) {
   if (esAdmin()) return true;
   return ((S.yo.permisos || {})[negocio || S.negocio] || []).includes(permiso);
 }
-const NOMBRE_ROL = { fundador: 'Fundador', admin: 'Administrador', colaborador: 'Colaborador', taller: 'Laptop (taller)' };
+// 2.0.40 (arreglos 4 y 5): las funciones de la nube ya responden en español; aquí solo se traduce lo que no viene de ellas.
+// 2.0.40 (5.3, punto 6): ningún error sale en inglés ni con códigos: se dice en español y qué hacer.
+// Los motivos que escribe la nube (RAISE en SQL, código P0001) ya vienen en español y se muestran tal cual.
+function errorNube(error) {
+  const m = String((error && (error.message || error.msg || error.error_description)) || error || ''), c = String((error && error.code) || '');
+  if (c === 'PGRST202' || /could not find the function/i.test(m)) return 'Falta actualizar la nube a la 2.0.40: avísale al administrador.';
+  if (/failed to fetch|networkerror|network request failed|load failed|fetch failed|timed? ?out/i.test(m)) return 'No hay conexión con la nube: revisa internet y vuelve a intentarlo.';
+  if (/invalid login credentials/i.test(m)) return 'El correo o la contraseña no coinciden: revísalos o toca «¿Olvidaste tu contraseña?».';
+  if (/jwt|refresh.token|session.(expired|missing|not found)|not authenticated/i.test(m)) return 'Tu sesión venció: toca Ajustes ⚙ › Salir y vuelve a entrar con tu correo y tu contraseña.';
+  if (/should be different from the old/i.test(m)) return 'La contraseña nueva tiene que ser distinta de la anterior.';
+  if (/password should|weak.password|password is too/i.test(m)) return 'Esa contraseña es muy corta o fácil: usa al menos 10 caracteres, con letras y números.';
+  if (/rate limit|too many|for security purposes/i.test(m)) return 'Hubo demasiados intentos seguidos: espera un minuto y vuelve a intentarlo.';
+  if (c === '42501' || /permission denied|row-level security|unauthorized|not allowed/i.test(m)) return 'No tienes permiso para hacer eso en este negocio: pídeselo al administrador.';
+  if (/payload too large|maximum allowed size|exceeded the maximum/i.test(m)) return 'Es muy pesado para subirlo desde aquí: pásalo por Drive.';
+  if (c === '23505' || /duplicate key|already exists/i.test(m)) return 'Eso ya estaba hecho: no se repitió.';
+  if (/^2[23]/.test(c) || /violates|invalid input/i.test(m)) return 'Falta un dato o no es válido: revisa lo que escribiste y vuelve a intentarlo.';
+  const ingles = /\b(the|is|are|was|not|found|rows?|failed|error|invalid|key|returned|with|for|cannot|unable)\b/i;
+  if (m && (c === 'P0001' || (/[áéíóúñ¿¡]|^(no|ya|falta|solo|esa|ese|hay|la|el|tu) /i.test(m) && !/[{}<>]/.test(m) && !ingles.test(m)))) return m.slice(0, 240);
+  return 'La nube no respondió bien: vuelve a intentarlo en un minuto. Si se repite, avísale al administrador.';
+}
+// El micrófono y el dictado: lo que dice el teléfono, en español y con qué hacer.
+function errorMicrofono(e) {
+  const m = String((e && (e.error || e.name || e.message)) || e || '');
+  if (/not.?allowed|permission|denied|security/i.test(m)) return 'dale permiso al micrófono en los ajustes del teléfono (Aplicaciones › Alción › Permisos).';
+  if (/no.?speech|aborted/i.test(m)) return 'no te escuché. Toca el micrófono y habla cerca del teléfono.';
+  if (/network/i.test(m)) return 'el dictado necesita internet. Revisa la conexión o escribe el texto.';
+  if (/not.?found|audio.?capture|no microphone/i.test(m)) return 'el teléfono no encontró el micrófono. Escribe el texto.';
+  return 'vuelve a intentarlo o escribe el texto.';
+}
+const NOMBRE_ROL = { fundador: 'Fundador', admin: 'Administrador', colaborador: 'Colaborador', taller: 'Computadora (taller)' };
 const PERMISOS = [
   ['ordenar', 'Pedir cosas a Alción', 'Crea órdenes y elige propuestas para producir.'],
   ['subir', 'Subir material', 'Fotos, videos y notas de voz para el cliente.'],
@@ -120,9 +165,13 @@ const PERMISOS = [
 async function abrir(usuario) {
   S.usuario = usuario; $('#app').hidden = false;
   await cargarPerfil();
-  if (S.yo.rol === 'sin_acceso') { $('#vista').innerHTML = '<p class="vacio">Tu acceso está pausado. Habla con el administrador de tu cuenta.</p>'; return; }
-  await cargarNegocios(); escucharCambios(); await pedirPermisoAvisos(); registrarPush(); revisarCompartido();
-  mostrar(S.vista); estadoLaptop(); insignia(); revisarVersion(); setTimeout(iniciarGuia, 900);
+  if (S.yo.rol === 'sin_perfil') {
+    $('#vista').innerHTML = '<p class="vacio">No pude leer tu perfil: no hay conexión o la nube no respondió. Por seguridad no muestro nada hasta saber quién eres.</p><div class="fila" style="justify-content:center"><button class="btn" id="perfil-reintentar">Reintentar</button></div>';
+    $('#perfil-reintentar').onclick = () => abrir(usuario); return;
+  }
+  if (S.yo.rol === 'sin_acceso') { $('#vista').innerHTML = `<p class="vacio">${S.yo.motivo === 'sin_cuenta' ? 'Tu usuario todavía no tiene acceso a ningún negocio. Habla con el administrador de tu cuenta.' : 'Tu acceso está pausado. Habla con el administrador de tu cuenta.'}</p>`; return; }
+  await cargarNegocios(); escucharCambios(); await pedirPermisoAvisos(); registrarPush(); revisarCompartido(); limpiarAvisos();
+  mostrar(S.vista); estadoLaptop(); insignia(); revisarVersion(); revisarEsquema(); setTimeout(iniciarGuia, 900);
   if (P.LocalNotifications && P.LocalNotifications.addListener && !S.oyeAvisos) {   // 2.0.21: tocar el aviso lleva al lugar exacto
     S.oyeAvisos = true;
     P.LocalNotifications.addListener('localNotificationActionPerformed', a => irA(a && a.notification && a.notification.extra && a.notification.extra.destino));
@@ -131,18 +180,39 @@ async function abrir(usuario) {
 }
 
 async function cargarNegocios() {
-  let { data, error } = await sb.from('negocios').select('id,nombre,color,fases').order('orden');
-  if (error) ({ data } = await sb.from('negocios').select('id,nombre,color').order('orden'));   // nube sin cge_221
+  let r;
+  try {
+    r = await sb.from('negocios').select('id,nombre,color,fases').order('orden');
+    if (r.error) r = await sb.from('negocios').select('id,nombre,color').order('orden');   // nube sin cge_221
+  } catch (e) { r = { data: null, error: e }; }
+  // Revisión Codex (T11): si la nube no respondió, no se borra la lista ni se dice «Sin negocios todavía»: la pantalla lo
+  // dice con «Reintentar» y se vuelve a intentar solo al volver a la app o a la red.
+  S.negociosFallo = !!r.error;
+  if (r.error) {
+    if (!S.negocios.length) $('#negocio').innerHTML = '<option value="">No pude cargar tus negocios</option>';
+    else toast('No pude actualizar tus negocios: ' + errorNube(r.error));
+    return false;
+  }
+  const data = r.data;
   S.negocios = data || [];
   if (!S.negocios.find(n => n.id === S.negocio)) S.negocio = (S.negocios[0] || {}).id || '';
   $('#negocio').innerHTML = (S.negocios.map(n => `<option value="${h(n.id)}">${h(n.nombre)}</option>`).join('') || '<option value="">Sin negocios todavía</option>')
     + (esAdmin() ? '<option value="__nuevo">＋ Nuevo cliente…</option>' : '');   // 2.0.13: crear negocios es del administrador
   $('#negocio').value = S.negocio;
+  return true;
 }
+function falloNegocios() {
+  $('#vista').innerHTML = '<p class="vacio">No pude cargar tus negocios: no hay conexión o la nube no respondió. Lo intento otra vez solo cuando vuelva la conexión.</p><div class="fila" style="justify-content:center"><button class="btn" id="neg-reintentar">Reintentar</button></div>';
+  $('#neg-reintentar').onclick = reintentarNegocios;
+}
+async function reintentarNegocios() {
+  if (await cargarNegocios()) mostrar(S.vista);
+}
+window.addEventListener('online', () => { if (S.usuario && S.negociosFallo) reintentarNegocios(); });
 // 2.0.34 (Raúl): campana arriba: avisa que hay algo en OTRO cliente y al tocarla deja elegir cuál abrir.
 function cambiarNegocio(id) {
   if (!S.negocios.find(n => n.id === id)) return;
-  S.negocio = id; localStorage.setItem('negocio', id); $('#negocio').value = id; $('#vista').innerHTML = ''; mostrar(S.vista); campana();
+  S.negocio = id; localStorage.setItem('negocio', id); $('#negocio').value = id; $('#vista').innerHTML = ''; mostrar(S.vista); campana(); estadoLaptop().catch(() => { });
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-cambiar-neg]'); if (b) { const l = $('#camp-lista'); if (l) l.hidden = true; cambiarNegocio(b.dataset.cambiarNeg); } });
 async function campana() {
@@ -161,7 +231,7 @@ async function campana() {
 setInterval(campana, 20000);
 $('#negocio').onchange = e => {
   if (e.target.value === '__nuevo') { e.target.value = S.negocio; return nuevoCliente(); }
-  S.negocio = e.target.value; localStorage.setItem('negocio', S.negocio); $('#vista').innerHTML = ''; mostrar(S.vista); campana();
+  S.negocio = e.target.value; localStorage.setItem('negocio', S.negocio); $('#vista').innerHTML = ''; mostrar(S.vista); campana(); estadoLaptop().catch(() => { });
 };
 $('#campana').onclick = () => { const l = $('#camp-lista'); l.hidden = !l.hidden; };
 
@@ -202,7 +272,7 @@ function nuevoCliente() {
       if (paso < PASOS.length - 1) { paso++; return pintar(); }
       const b = $('#a-sig'); b.disabled = true; b.textContent = 'Enviando…';
       const { data, error } = await sb.from('altas').insert({ datos: A }).select().single();
-      if (error) { b.disabled = false; b.textContent = 'Crear cliente'; return toast('No se pudo enviar: ' + error.message); }
+      if (error) { b.disabled = false; b.textContent = 'Crear cliente'; return toast('No se pudo enviar: ' + errorNube(error)); }
       S.altaPendiente = data.id; d.close();
       toast(S.laptopViva ? 'Listo: la laptop está creando la carpeta y el brief. Te aviso al terminar.' : 'Guardado: se crea cuando prendas la laptop.');
     };
@@ -215,7 +285,7 @@ async function pintarNoche() {
   const b = $('#noche'); if (!b) return;
   const d = new Date(), hora = d.getHours(), dia = new Date(d.getTime() - 3 * 3600000).toDateString();
   if ((hora < 20 && hora >= 2) || localStorage.getItem('noche-lista') === dia) { b.hidden = true; return; }
-  const [o, e] = await Promise.all([sb.from('ordenes').select('negocio,titulo,texto,urgente,creada,programada_para').in('estado', ['nueva', 'en_cola', 'en_curso']).limit(60), sb.from('equipos').select('uso').eq('id', 'laptop').maybeSingle()]);
+  const [o, e] = await Promise.all([sb.from('ordenes').select('negocio,titulo,texto,urgente,creada,programada_para').in('estado', ['nueva', 'en_cola', 'en_curso']).limit(60), leerEquipo().then(data => ({ data }))]);
   const huecos = ((e.data || {}).uso || {}).huecos || {}, falta = x => huecos[x.negocio] ?? 99;
   const lista = [...new Set((o.data || []).filter(x => !x.programada_para || new Date(x.programada_para) <= d)
     .sort((x, y) => (y.urgente ? 1 : 0) - (x.urgente ? 1 : 0) || falta(x) - falta(y) || String(x.creada).localeCompare(String(y.creada)))
@@ -227,9 +297,22 @@ async function pintarNoche() {
   b.innerHTML = `<b>🌙 Deja la computadora prendida y conectada para que la producción siga.</b><div class="peq">Planificado esta noche:${li(lista.slice(0, caben))}${lista.length > caben ? 'Si alcanza el uso:' + li(lista.slice(caben)) : ''}</div><button class="btn" id="noche-ok">Listo, la dejo prendida</button>`;
   $('#noche-ok').onclick = () => { localStorage.setItem('noche-lista', dia); b.hidden = true; };
 }
+// 2.0.40 (punto 16): con varias computadoras, el teléfono muestra la que atiende el negocio elegido: la que lo
+// nombra en `negocios`; si ninguna lo nombra (nube sin esa columna o computadora 2.0.39), la de siempre («laptop»);
+// si tampoco está, la que dio señal más reciente. La nube solo deja ver las computadoras de la propia cuenta.
+function equipoDe(filas, negocio) {
+  const f = filas || [];
+  return f.find(x => Array.isArray(x.negocios) && x.negocios.includes(negocio))
+    || f.find(x => x.id === 'laptop')
+    || f.slice().sort((x, y) => String(y.ultima_senal || '').localeCompare(String(x.ultima_senal || '')))[0] || null;
+}
+async function leerEquipo() {
+  const { data } = await sb.from('equipos').select('*');
+  return equipoDe(data, S.negocio);
+}
 async function estadoLaptop() {
   pintarNoche().catch(() => { });
-  const { data } = await sb.from('equipos').select('*').eq('id', 'laptop').maybeSingle();
+  const data = await leerEquipo();
   const e = $('#laptop');
   if (!data) { e.textContent = 'Laptop sin conectar'; e.className = 'chip warn'; return; }
   const viva = (Date.now() - new Date(data.ultima_senal).getTime()) < 120000;
@@ -252,15 +335,21 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => mostrar(b
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-ir]'); if (b) { e.preventDefault(); try { irA(JSON.parse(b.dataset.ir)); } catch (x) { } } });
 $('#b-ajustes').onclick = () => mostrar('ajustes');   // 2.0.11: tuerca siempre a mano
 function mostrar(v) {
+  if (!S.yo || ['sin_perfil', 'sin_acceso'].includes(S.yo.rol)) return;   // 2.0.40: sin perfil no se abre ninguna pantalla
+  if (S.negociosFallo && !S.negocios.length) return falloNegocios();       // revisión Codex (T11)
   S.vista = v; document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
-  return ({ inicio: vInicio, ordenes: vOrdenes, metricas: vMetricas, bandeja: vBandeja, capturar: vCapturar, ajustes: vAjustes,
-     usuarios: vUsuarios, plataforma: vPlataforma }[v] || vInicio)();
+  return ({ inicio: vInicio, ordenes: vOrdenes, calendario: vCalendario, metricas: vMetricas, bandeja: vBandeja, capturar: vCapturar,
+     ajustes: vAjustes, usuarios: vUsuarios, plataforma: S.yo.rol === 'fundador' ? vPlataforma : vAjustes }[v] || vInicio)();
 }
 
 // ---------- 2.0.31: refrescar sin saltos (Raúl: «escribo en una tarjeta y la pantalla salta») ----------
 // Solo se cambia lo que cambió: lo que estás escribiendo, el scroll, lo abierto y los videos quedan como están.
 const escribiendo = n => (n.tagName === 'TEXTAREA' || n.tagName === 'INPUT') && (n === document.activeElement || n.value !== n.defaultValue);
 const claveNodo = n => n.nodeType === 1 ? (n.dataset.dest || n.dataset.k || n.dataset.neg || n.id || '') : '';
+// 2.0.40 (punto 14 · buzón 1da2589b): el mismo archivo no se recarga, salvo un video o audio que todavía no empezó: ese
+// toma el enlace nuevo, porque el enlace firmado vence en 1 hora y el viejo daría error al tocar ▶.
+const medioSinEmpezar = o => (o.tagName === 'VIDEO' || o.tagName === 'AUDIO') && o.paused && !o.currentTime && !o.readyState;
+const conservarSrc = (o, antes, nuevo) => !!antes && antes.split('?')[0] === String(nuevo).split('?')[0] && !medioSinEmpezar(o);
 function morph(viejo, nuevo) {
   const libres = [...viejo.childNodes];
   [...nuevo.childNodes].forEach((n, i) => {
@@ -275,7 +364,7 @@ function morph(viejo, nuevo) {
         [...n.attributes].forEach(a => {
           const antes = o.getAttribute(a.name);
           if (a.name === 'open' && o.tagName === 'DETAILS') return;
-          if (a.name === 'src' && antes && antes.split('?')[0] === a.value.split('?')[0]) return;   // mismo archivo: no se recarga
+          if (a.name === 'src' && conservarSrc(o, antes, a.value)) return;   // mismo archivo: no se recarga
           if (antes !== a.value) o.setAttribute(a.name, a.value);
         });
         if (o.tagName === 'TEXTAREA') o.value = n.value; else morph(o, n);
@@ -286,7 +375,15 @@ function morph(viejo, nuevo) {
   libres.forEach(o => { if (o.nodeType === 1 && [o, ...o.querySelectorAll('textarea,input')].some(escribiendo)) return; o.remove(); });
 }
 function pintarSin(el, html) { const t = document.createElement('div'); t.innerHTML = html; morph(el, t); }
-function ponerCaja() { const c = $('#vista .caja-orden'); if (!c || (tecleando() && c.contains(document.activeElement))) return; const t = document.createElement('div'); t.innerHTML = cajaOrden(); if (t.firstElementChild) morph(c, t.firstElementChild); }
+function ponerCaja() {
+  const caja = $('#vista .caja-orden'), campo = $('#o-texto'), clave = claveBorrador();
+  if (!caja || (campo === document.activeElement && campo.dataset.borrador === clave)) return;
+  if (campo?.dataset.borrador && campo.dataset.borrador !== clave && campo.value) {
+    borradoresOrden.set(campo.dataset.borrador, campo.value);
+  }
+  const t = document.createElement('div'); t.innerHTML = cajaOrden();
+  if (t.firstElementChild) morph(caja, t.firstElementChild);
+}
 
 // ---------- Hoy: orden + lo que espera tu sí ----------
 function cajaOrden() {
@@ -297,25 +394,49 @@ function cajaOrden() {
     <div class="orden"><textarea id="o-texto" rows="2" placeholder="${r ? 'Escribe tu respuesta para ese tema…' : 'Dile a Alción: «haz…», «corrige…»'}"></textarea>
     <div class="o-botones"><button class="mic" id="o-mic" aria-label="Dictar">🎙</button><button class="btn enviar" id="o-enviar" aria-label="Enviar">➤</button></div></div></div>`;
 }
+const enviosOrden = new Map(), borradoresOrden = new Map();
+function claveBorrador() {
+  const hilo = S.respondiendo?.negocio === S.negocio ? S.respondiendo.hilo : '';
+  return JSON.stringify([S.usuario?.id, S.negocio, hilo]);
+}
 async function enviarOrden(texto, extra) {
   const r = S.respondiendo && S.respondiendo.negocio === S.negocio ? S.respondiendo : null;
   const fila = { negocio: S.negocio, texto, origen: S.porVoz ? 'voz' : 'texto', creado_por: S.usuario.id, ...(r ? { hilo: r.hilo, titulo: r.titulo.slice(0, 120) } : {}), ...(extra || {}) };
-  return sb.from('ordenes').insert(fila);
+  const llave = JSON.stringify(fila);
+  if (!enviosOrden.has(llave)) enviosOrden.set(llave, globalThis.crypto?.randomUUID?.());
+  const id = enviosOrden.get(llave);
+  const result = await (id ? sb.from('ordenes').upsert({ ...fila, id }, { onConflict: 'id', ignoreDuplicates: true })
+    : sb.from('ordenes').insert(fila));
+  if (!result.error) enviosOrden.delete(llave);
+  return result;
 }
 function activarOrden(despues) {
   if (!$('#o-mic')) return;
   $('#o-mic').onclick = () => dictar($('#o-texto'), $('#o-mic'));
-  $('#o-texto').oninput = () => { if (!$('#o-texto').value) S.porVoz = false; };
+  const entrada = $('#o-texto'), clave = claveBorrador();
+  if (entrada.dataset.borrador !== clave) {
+    entrada.dataset.borrador = clave;
+    entrada.value = borradoresOrden.get(clave) || '';
+  }
+  entrada.oninput = () => {
+    if (entrada.value) borradoresOrden.set(clave, entrada.value);
+    else { borradoresOrden.delete(clave); S.porVoz = false; }
+  };
   if ($('#o-noresp')) $('#o-noresp').onclick = () => { S.respondiendo = null; despues && despues(); };
   $('#o-enviar').onclick = async () => {
-    const texto = $('#o-texto').value.trim(); if (!texto) return toast('Escribe o dicta la orden.');
+    const campo = $('#o-texto'), boton = $('#o-enviar'), negocio = S.negocio, respuesta = S.respondiendo;
+    const texto = campo.value.trim(); if (!texto) return toast('Escribe o dicta la orden.');
     if (!S.negocio) return toast('Elige un negocio arriba.');
     $('#o-enviar').disabled = true;
     const { error } = await enviarOrden(texto);
-    $('#o-enviar').disabled = false;
-    if (error) return toast('No se envió: ' + error.message);
-    $('#o-texto').value = ''; S.porVoz = false;
-    toast((S.respondiendo ? 'Respuesta enviada a ese tema. ' : '') + (S.laptopViva ? 'La laptop la toma en segundos.' : 'La laptop la hará al prenderse.'));
+    boton.disabled = false;
+    if (error) return toast('No se envió: ' + errorNube(error));
+    if (campo !== $('#o-texto') || negocio !== S.negocio || respuesta !== S.respondiendo) return;
+    if (campo.value.trim()===texto) {
+      campo.value = ''; borradoresOrden.delete(clave);
+    }
+    S.porVoz = false;
+    toast((respuesta ? 'Respuesta enviada a ese tema. ' : '') + (S.laptopViva ? 'La laptop la toma en segundos.' : 'La laptop la hará al prenderse.'));
     S.respondiendo = null;
     despues && despues();
   };
@@ -335,19 +456,55 @@ function colorNeg(id) {
   const i = S.negocios.findIndex(n => n.id === id), n = S.negocios[i];
   return (n && /^#[0-9a-f]{6}$/i.test(n.color || '') && n.color) || PALETA[Math.max(0, i) % PALETA.length];
 }
-const NOM_FASE = { 1: 'guiones', 2: 'creativos', 3: 'libre', 4: 'autonomía con muestra' };
-function rotuloFase(n) { const v = Object.values((n && n.fases) || {}).map(Number).filter(Boolean); const f = v.length ? Math.min(...v) : 1; return `Fase ${f} · ${NOM_FASE[f] || ''}`; }
+// 2.0.40 (6.1, sí de Raúl del 9-dic): la ruta de crecimiento, con 4 escalones. Hasta la 2.0.39 eran «fases» (1 guiones,
+// 2 creativos, 3 libre, 4 autonomía): una fase sin escalón pasa sin subir (1 y 2 → 2, 3 → 3, 4 → 4).
+const NOM_ESCALON = { 1: 'Entender', 2: 'Crear con revisión', 3: 'Crear con confianza', 4: 'Piloto con muestra' };
+const DE_FASE = { 1: 2, 2: 2, 3: 3, 4: 4 };
+function rotuloEscalon(e) { return `Escalón ${e} · ${NOM_ESCALON[e] || ''}`; }
+function escalonDe(v) { return Number(v && v.escalon) || DE_FASE[Number(v && v.fase)] || 2; }
+// 2.0.40 (arreglo 12): la confianza se cuenta por formato (reel con reel): su escalón y cuántas lleva seguidas.
+const NOM_FORMATO = { reel: 'Reel', carrusel: 'Carrusel', historia: 'Historia', imagen: 'Imagen', texto: 'Texto' };
+const ORDEN_FORMATO = Object.keys(NOM_FORMATO);
+// 2.0.40 (6.1): la ruta vive en la tabla `ruta`: la computadora cuenta y escribe, y aquí solo se muestra («todos» es la
+// fila del negocio: escalón 1 mientras no se aprueba «valida lo que entendí»). Sin la tabla (la nube todavía sin el
+// tiempo 2) o sin filas de ese negocio, se lee lo que la computadora publica en negocios.fases.
+function detalleFases(n) {
+  const filas = Array.isArray(S.ruta) ? S.ruta.filter(f => f.negocio === (n && n.id)) : [];
+  const todos = filas.find(f => f.formato === 'todos');
+  if (todos && Number(todos.escalon) === 1) return `${rotuloEscalon(1)}: ${(todos.evidencia || {}).falta || 'falta que apruebes «valida lo que entendí»'}`;
+  if (filas.length) return filas.filter(f => NOM_FORMATO[f.formato])
+    .sort((a, b) => ORDEN_FORMATO.indexOf(a.formato) - ORDEN_FORMATO.indexOf(b.formato))
+    .map(f => `${NOM_FORMATO[f.formato]}: ${rotuloEscalon(Number(f.escalon))}${(f.evidencia || {}).falta ? ', ' + f.evidencia.falta : ''}`).join(' · ');
+  const c = ((n && n.fases) || {})._conteo || {};
+  return Object.entries(c).filter(([k]) => NOM_FORMATO[k]).map(([k, v]) => {
+    const e = escalonDe(v);
+    const cuenta = v && v.propuesta ? 'lista para subir: te pide tu sí' : e >= 4 ? 'el más alto' : `${Number(v && v.aprobadas) || 0} de ${Number(v && v.para_subir) || 5} seguidas`;
+    return `${NOM_FORMATO[k]}: ${rotuloEscalon(e)}, ${cuenta}`;
+  }).join(' · ');
+}
 const INFO_BARRA = 'Barra de color = cliente. ✦ entendido · ✦✦ hecho y aprobado, falta programar · ✦✦✦ completo (sale de Hoy).';
 async function pintarInicio() {
-  const [ap, rs, oc, pr] = await Promise.all([
+  const [ap, rs, oc, pr, ru] = await Promise.all([
     sb.from('aprobaciones').select('*').eq('estado', 'esperando').order('creada', { ascending: false }),
     sb.from('resultados').select('*').eq('estado', 'por_aprobar').order('creado', { ascending: false }).limit(40),
-    sb.from('ordenes').select('*').in('estado', ['nueva', 'en_curso']).order('creada', { ascending: true }),
-    sb.from('propuestas').select('*').eq('estado', 'por_decidir').order('creado', { ascending: false }).limit(30)]);
+    sb.from('ordenes').select('*').or('estado.in.(nueva,en_curso),and(estado.eq.en_cola,clase.eq.conocer_cliente)').order('creada', { ascending: true }),
+    sb.from('propuestas').select('*').eq('estado', 'por_decidir').order('creado', { ascending: false }).limit(30),
+    sb.from('ruta').select('negocio,formato,escalon,evidencia')]);
+  S.ruta = ru.error ? null : (ru.data || []);          // 2.0.40 (6.1): la ruta de crecimiento, al día cada vez
+  if (oc.error && /clase/.test(oc.error.message)) {
+    const previo = await sb.from('ordenes').select('*').in('estado', ['nueva', 'en_curso']).order('creada', { ascending: true });
+    oc.data = previo.data;
+  }
+  if (!ap.error) {
+    const ids = new Set((ap.data || []).map(a=>a.id));
+    for (const id of permisosMostrados.keys()) if (!ids.has(id)) permisoTerminado(id);
+  }
   const de = (r, id) => (r.data || []).filter(x => x.negocio === id);
+  for (const [id, a] of permisosRecientes) if (a.hasta < Date.now()) permisosRecientes.delete(id);
   const plegados = new Set(JSON.parse(localStorage.getItem('hoy-plegados') || '[]'));
-  const grupos = S.negocios.map(n => ({ n, ap: de(ap, n.id), rs: de(rs, n.id), oc: de(oc, n.id).filter(o => !esResolutor(o)), pr: de(pr, n.id) }))
-    .filter(g => g.n.id === S.negocio || g.ap.length + g.rs.length + g.oc.length + g.pr.length)
+  const decididas = [...permisosRecientes.values()];
+  const grupos = S.negocios.map(n => ({ n, ap: de(ap, n.id), decididas: decididas.filter(a => a.negocio === n.id), rs: de(rs, n.id), oc: de(oc, n.id).filter(o => !esResolutor(o)), pr: de(pr, n.id) }))
+    .filter(g => g.n.id === S.negocio || g.ap.length + g.rs.length + g.oc.length + g.pr.length + g.decididas.length)
     .sort((a, b) => (b.n.id === S.negocio) - (a.n.id === S.negocio) || (b.ap.length * 100 + b.rs.length * 10 + b.pr.length) - (a.ap.length * 100 + a.rs.length * 10 + a.pr.length));
   // 2.0.34 (Raúl): el cliente en el que estás va ABIERTO arriba (aunque no tenga nada); los demás, CERRADOS abajo con su señal.
   let html = '';
@@ -359,7 +516,10 @@ async function pintarInicio() {
     const cuenta = [g.ap.length && `${g.ap.length} pide${g.ap.length > 1 ? 'n' : ''} tu sí`, g.rs.length && `${g.rs.length} para validar`,
       g.oc.length && `${g.oc.length} trabajando`, g.pr.length && `${g.pr.length} propuesta${g.pr.length > 1 ? 's' : ''}`].filter(Boolean).join(' · ');
     let dentro = actual && !cuenta ? `<p class="vacio">No hay tareas pendientes hoy para ${h(g.n.nombre)}: nada por aprobar, validar ni en ejecución.</p>` : '';
+    const fd = detalleFases(g.n);
+    if (fd) dentro = `<p class="muted peq" data-fases>Ruta de crecimiento: ${h(fd)}</p>` + dentro;
     if (g.ap.length) dentro += '<h3>Alción pide tu sí</h3>' + g.ap.map(tarjetaPermiso).join('');
+    dentro += g.decididas.map(tarjetaPermiso).join('');
     if (g.rs.length) dentro += '<h3>Para validar</h3>' + (await Promise.all(g.rs.map(tarjetaResultado))).join('');
     if (g.oc.length) dentro += '<h3>Trabajando</h3>' + g.oc.map(tarjetaOrden).join('');
     if (g.pr.length) dentro += `<h3>Alción propone · tú decides</h3><p class="muted peq">«Me gusta» la convierte en encargo para producir; no publica nada.</p>` + (await Promise.all(g.pr.map(tarjetaPropuesta))).join('');
@@ -392,10 +552,13 @@ function tituloCorto(t) {
 function rotuloCola(o) {
   const aprobado = /^El propietario aprobó/.test(o.texto || '');
   const m = String(o.motivo || 'espera su turno').replace(/^En cola\s*·\s*/, '');
-  return (aprobado ? 'Aprobado · en cola · ' : 'En cola · ') + m;
+  const fecha = o.programada_para || o.programada;
+  return (aprobado ? 'Aprobado · en cola · ' : 'En cola · ') + m + (fecha ? ' · ' + new Date(fecha).toLocaleString('es') : ' · sin hora confirmada');
 }
 function accionesCola(o) {
   if (!['nueva', 'en_cola'].includes(o.estado)) return '';
+  // 2.0.40 (arreglo 5): solo a quien puede: con «Pedir cosas a Alción» en ese negocio o si la pidió esa persona
+  if (!(puede('ordenar', o.negocio) || (S.usuario && o.creado_por === S.usuario.id))) return '';
   return `<div class="fila cola-acc">${o.urgente ? '' : `<button class="ghost chico" data-ahora="${o.id}">Hacer ahora</button>`}<details class="menu-mas"><summary aria-label="Más opciones">⋯</summary><button class="ghost chico" data-cancelar="${o.id}">Cancelar</button></details></div>`;
 }
 function tarjetaOrden(o) {
@@ -424,7 +587,9 @@ async function tarjetaPropuesta(p) {
     ${!puede('ordenar', p.negocio) ? '' : `<div class="fila" style="margin-top:8px"><button class="ghost" data-prop="${h(p.id)}" data-d="no">No</button><button class="ghost" data-prop="${h(p.id)}" data-d="cambiar">Cambiar</button><button class="btn" data-prop="${h(p.id)}" data-d="me_gusta">Me gusta</button></div>`}</div>`;
 }
 
+const permisosMostrados = new Map(), notasPermisos = new Set(), permisosRecientes = new Map();
 function tarjetaPermiso(a) {
+  if (a.estado === 'esperando') permisosMostrados.set(a.id, a);
   // 2.0.32 (Raúl): «más detalles» = qué va a pasar y qué afecta, en palabras; el comando técnico queda aparte
   const partes = String(a.detalle || '').split('\n---COMANDO---\n'), explica = partes.length > 1 ? partes[0] : '', cmd = partes.length > 1 ? partes[1] : partes[0];
   return `<div class="card permiso" data-dest="a${h(a.id)}"><div class="peq muted">${h(nombreNegocio(a.negocio))} · ${hace(a.creada)}</div>
@@ -432,7 +597,52 @@ function tarjetaPermiso(a) {
     <div class="peq"><span class="warn">Pide tu sí porque es:</span> ${h(a.categoria || '')}</div>
     ${explica ? `<details style="margin-top:8px"><summary>Ver qué va a hacer y por qué</summary><div style="margin-top:6px;white-space:pre-wrap;font-size:16px;line-height:1.5">${h(explica)}</div></details>` : ''}
     ${cmd ? `<details class="peq" style="margin-top:6px"><summary class="muted">Ver el comando técnico</summary><div style="white-space:pre-wrap;word-break:break-all;margin-top:6px">${h(cmd).slice(0, 1200)}</div></details>` : ''}
-    <div class="fila" style="margin-top:10px"><button class="ghost" data-permiso="${a.id}" data-si="0">No</button><button class="ghost" data-responder="${a.id}">Responder</button><button class="btn" data-permiso="${a.id}" data-si="1">Sí</button></div></div>`;
+    ${a.orden ? `<button class="ghost" data-ir='${h(JSON.stringify({vista:'ordenes',negocio:a.negocio,id:'o'+a.orden,turno:a.orden}))}'>Abrir tema</button>` : ''}
+    ${a.estado === 'esperando' ? `<div class="fila" data-decision style="margin-top:10px"><button class="btn" data-permiso="${h(a.id)}" data-si="1">Sí, adelante</button><button class="ghost" data-permiso="${h(a.id)}">No</button><button class="ghost" data-nota="abrir">No, con una nota</button></div>
+    <div data-form-nota ${notasPermisos.has(a.id) ? '' : 'hidden'}><textarea rows="2" maxlength="1000" aria-label="Tu nota para Alción" placeholder="Esta acción no se hace. Escribe qué quieres en su lugar…"></textarea><button class="btn" data-permiso="${h(a.id)}" data-nota="enviar">Enviar nota</button></div>` : '<p class="muted" role="status">Esta solicitud ya tiene una decisión.</p>'}</div>`;
+}
+
+// 2.0.40 (punto 14 · buzón 1da2589b: «el visor da error, titila, se detiene y se cierra»). Con la app abierta más de
+// una hora, o al volver a ella, el video pedía un enlace vencido, daba error y se cambiaba por el aviso; el refresco
+// siguiente volvía a poner el video y el error se repetía: titilaba. Ahora un error pide un enlace nuevo y lo intenta
+// una vez más; si igual falla, queda el aviso fijo (también en los refrescos) con «Abrir el video aparte».
+const AVISO_VIDEO = 'Este video no se puede ver dentro de la app. Ábrelo aparte con el enlace de abajo.';
+const videosFallidos = new Set();
+// Revisión Codex (T10): un corte de red no deja el aviso toda la sesión: «Volver a intentar», o al volver la conexión,
+// quita la marca y el refresco vuelve a poner el video con un enlace nuevo. «Abrir el video aparte» pide el enlace al
+// tocarlo, porque el que se puso al pintar la tarjeta vence en 1 hora.
+function reintentarVideo(ruta) { videosFallidos.delete(ruta); refrescar(); }
+window.addEventListener('online', () => { if (videosFallidos.size) { videosFallidos.clear(); refrescar(); } });
+// Revisión independiente (7): en el navegador del iPhone (Safari) una ventana que se abre después de esperar el enlace
+// se bloquea. Se abre vacía en el mismo toque y después se le pone el enlace; en la app instalada lo abre el navegador
+// del sistema (P.Browser), que no tiene ese bloqueo.
+async function abrirVideo(ev, a) {
+  if (ev && ev.preventDefault) ev.preventDefault();
+  const w = P.Browser ? null : window.open('', '_blank');
+  if (w) { try { w.opener = null; } catch (e) { } }
+  let url = '';
+  try { const { data } = await sb.storage.from('vistas').createSignedUrl(a.dataset.abrir, 3600); url = (data && data.signedUrl) || ''; } catch (e) { }
+  if (!url) { if (w) w.close(); toast('No pude abrir el video: revisa la conexión y vuelve a tocar «Abrir el video aparte».'); return ''; }
+  if (P.Browser) await P.Browser.open({ url });
+  else if (w) w.location.href = url;
+  else window.location.href = url;          // si igual la bloqueó, se abre en esta misma pestaña
+  return url;
+}
+async function videoFallo(v) {
+  if (!v || v.isConnected === false) return '';
+  const ruta = (v.dataset && v.dataset.ruta) || '';
+  if (ruta && !v.dataset.reintento) {
+    v.dataset.reintento = '1';
+    try {
+      const { data } = await sb.storage.from('vistas').createSignedUrl(ruta, 3600);
+      if (data && data.signedUrl) { v.src = data.signedUrl; v.load(); return 'reintento'; }
+    } catch (e) { }
+  }
+  if (ruta) videosFallidos.add(ruta);
+  const p = document.createElement('p'); p.className = 'peq warn'; p.textContent = AVISO_VIDEO;
+  if (ruta) { const b = document.createElement('button'); b.className = 'ghost'; b.textContent = 'Volver a intentar'; b.onclick = () => reintentarVideo(ruta); p.append(' ', b); }
+  v.replaceWith(p);
+  return 'aviso';
 }
 
 async function vistaArchivos(archivos) {
@@ -446,7 +656,9 @@ async function vistaArchivos(archivos) {
   else if (imgs.length) html += `<img class="media" src="${h(imgs[0].url)}" alt="${h(imgs[0].nombre)}">`;
   for (const a of urls) {
     const t = a.tipo || '';
-    if (t.startsWith('video/')) html += `<video class="media" src="${h(a.url)}" controls playsinline preload="none" poster="" onerror="this.outerHTML='<p class=&quot;peq warn&quot;>Este video no se puede ver dentro de la app.</p>'"></video><div class="peq"><a href="${h(a.url)}" target="_blank" rel="noopener" style="color:var(--acc)">▶ Abrir el video aparte</a></div>`;
+    if (t.startsWith('video/')) html += (videosFallidos.has(a.ruta) ? `<p class="peq warn">${h(AVISO_VIDEO)} <button class="ghost" data-video="${h(a.ruta)}" onclick="reintentarVideo(this.dataset.video)">Volver a intentar</button></p>`
+      : `<video class="media" src="${h(a.url)}" data-ruta="${h(a.ruta)}" controls playsinline preload="none" poster="" onerror="videoFallo(this)"></video>`)
+      + `<div class="peq"><a href="${h(a.url)}" data-abrir="${h(a.ruta)}" onclick="abrirVideo(event, this)" target="_blank" rel="noopener" style="color:var(--acc)">▶ Abrir el video aparte</a></div>`;
     else if (t.startsWith('audio/')) html += `<audio src="${h(a.url)}" controls style="width:100%"></audio>`;
     else if (!t.startsWith('image/')) html += `<div class="peq"><a href="${h(a.url)}" target="_blank" style="color:var(--acc)">Abrir ${h(a.nombre)}</a></div>`;
   }
@@ -457,51 +669,71 @@ async function vistaArchivos(archivos) {
 
 async function tarjetaResultado(r) {
   return `<div class="card" data-dest="r${h(r.id)}"><div class="tit">${h(r.titulo)}</div><div class="muted peq">${h(nombreNegocio(r.negocio))} · ${h(r.tipo)} · ${hace(r.creado)}</div>
-    ${r.detalle ? `<div style="margin-top:8px;white-space:pre-wrap;font-size:16px;line-height:1.55;max-height:60vh;overflow:auto">${h(r.detalle)}</div>` : ''}
+    ${r.detalle ? `<div style="margin-top:8px;white-space:pre-wrap;font-size:16px;line-height:1.55;max-height:60vh;overflow:auto">${mdLigero(r.detalle)}</div>` : ''}
     ${await vistaArchivos(r.archivos)}
     ${puede('aprobar', r.negocio)
       ? `<div class="fila" style="margin-top:8px"><button class="ghost" data-res="${r.id}" data-d="no">No</button><button class="ghost" data-res="${r.id}" data-d="cambiar">Cambiar</button><button class="btn" data-res="${r.id}" data-d="me_gusta">Me gusta</button></div>`
       : `<div class="peq muted" style="margin-top:8px">La aprobación es del administrador: ya le llegó a su Bandeja.</div>${puede('ordenar', r.negocio) ? `<div class="fila" style="margin-top:6px"><button class="ghost" data-res="${r.id}" data-d="cambiar">Pedir un cambio</button></div>` : ''}`}</div>`;
 }
 
+function permisoTerminado(id) {
+  const a = permisosMostrados.get(id);
+  if (!a) return;
+  permisosRecientes.set(id, { ...a, estado: 'decidida', hasta: Date.now() + 60000 });
+  notasPermisos.delete(id); permisosMostrados.delete(id);
+  const d = document.querySelector(`.permiso[data-dest="a${CSS.escape(id)}"]`);
+  if (!d) return;
+  d.querySelector('[data-form-nota]')?.remove();
+  const fila = d.querySelector('[data-decision]');
+  if (fila) { fila.textContent = 'Esta solicitud ya tiene una decisión.'; fila.setAttribute('role', 'status'); }
+}
 function activarDecisiones() {
-  document.querySelectorAll('[data-responder]').forEach(b => b.onclick = async () => {
-    const nota = prompt('Escríbele a Alción qué quieres en vez de eso (por ejemplo: «busca las fotos de noviembre, cuando se operó los dientes»):');
-    if (!nota) return;
-    const { data, error } = await sb.from('aprobaciones').update({ estado: 'rechazada', nota, respondida: new Date().toISOString(), quien: 'teléfono' })
-      .eq('id', b.dataset.responder).eq('estado', 'esperando').select();
-    if (error) return toast(error.message);
-    toast(data.length ? 'Listo: Alción lo hace como le dijiste.' : 'Esa solicitud ya no estaba esperando.'); mostrar(S.vista);
+  document.querySelectorAll('[data-nota="abrir"]').forEach(b => b.onclick = () => {
+    const card = b.closest('.permiso'), form = card.querySelector('[data-form-nota]');
+    notasPermisos.add(card.dataset.dest.slice(1)); form.hidden = false; form.querySelector('textarea').focus();
   });
+  // 2.0.40 (arreglo 5): por una función de la nube que revisa el permiso; el aviso sale solo si de verdad se hizo
   document.querySelectorAll('[data-ahora]').forEach(b => b.onclick = async () => {
-    await sb.from('ordenes').update({ urgente: true, motivo: 'Pediste hacerla ahora: va primero.' }).eq('id', b.dataset.ahora);
+    if (b.disabled) return; b.disabled = true;
+    const { error } = await sb.rpc('orden_hacer_ahora', { p_orden: b.dataset.ahora });
+    if (error) { b.disabled = false; return toast(errorNube(error)); }
     toast('Va primero. Si tu sesión de 5 horas está al límite, igual espera a que se renueve.'); mostrar(S.vista);
   });
   document.querySelectorAll('[data-cancelar]').forEach(b => b.onclick = async () => {
-    await sb.from('ordenes').update({ estado: 'cancelada' }).eq('id', b.dataset.cancelar).in('estado', ['nueva', 'en_cola']); mostrar(S.vista);
+    if (b.disabled) return; b.disabled = true;
+    const { error } = await sb.rpc('orden_cancelar', { p_orden: b.dataset.cancelar });
+    if (error) { b.disabled = false; return toast(errorNube(error)); }
+    toast('Cancelada: Alción no la hace.'); mostrar(S.vista);
   });
   document.querySelectorAll('[data-prop]').forEach(b => b.onclick = async () => {
     let nota = null;
     if (b.dataset.d === 'cambiar') { nota = prompt('¿Qué le cambiarías?'); if (!nota) return; }
     const { error } = await sb.from('propuestas').update({ estado: b.dataset.d, nota, decidido: new Date().toISOString() }).eq('id', b.dataset.prop).eq('estado', 'por_decidir');
-    if (error) return toast(error.message);
+    if (error) return toast(errorNube(error));
     toast({ me_gusta: 'Quedó como encargo. No se publica nada sin tu sí.', cambiar: 'Alción la rehace.', no: 'Descartada.' }[b.dataset.d]); mostrar(S.vista);
   });
   document.querySelectorAll('[data-permiso]').forEach(b => b.onclick = async () => {
-    const si = b.dataset.si === '1';
+    const card = b.closest('.permiso'), si = b.dataset.si === '1', id = b.dataset.permiso;
+    const nota = b.dataset.nota === 'enviar' ? card.querySelector('textarea').value.trim() : null;
+    if (b.dataset.nota === 'enviar' && !nota) return toast('Escribe tu nota.');
     if (si && !confirm('¿Apruebas que Alción lo haga?')) return;
-    const { data, error } = await sb.from('aprobaciones').update({ estado: si ? 'aprobada' : 'rechazada', respondida: new Date().toISOString(), quien: 'teléfono' })
-      .eq('id', b.dataset.permiso).eq('estado', 'esperando').select();
-    if (error) return toast(error.message);
-    toast(!data.length ? 'Esa solicitud ya no estaba esperando.' : si ? 'Aprobado: Alción sigue.' : 'Rechazado: Alción no lo hará.');
-    vInicio();
+    const botones = card.querySelectorAll('button'); botones.forEach(x => x.disabled = true);
+    const { data, error } = await sb.from('aprobaciones').update({ estado: si ? 'aprobada' : 'rechazada', nota,
+      respondida: new Date().toISOString(), quien: 'teléfono' }).eq('id', id).eq('estado', 'esperando').select();
+    if (error) { botones.forEach(x => x.disabled = false); return toast(errorNube(error)); }
+    permisoTerminado(id);
+    // Revisión Codex (N2/T8): «en el mismo tema» solo si la nube creó el turno con la nota (tiempo 2)
+    toast(!data.length ? 'Esa solicitud ya tenía una decisión.' : nota ? (data[0].orden_respuesta ? 'Tu nota llegó a Alción en el mismo tema. Esta acción no se hace.'
+      : 'Tu nota llegó a Alción con el rechazo. Esta acción no se hace.')
+      : si ? 'Aprobado: Alción sigue.' : 'Rechazado: Alción no lo hará.');
+    refrescar();
   });
   document.querySelectorAll('[data-res]').forEach(b => b.onclick = async () => {
     let comentario = null;
     if (b.dataset.d === 'cambiar') { comentario = prompt('¿Qué cambio quieres? Alción lo corrige.'); if (!comentario) return; }
-    const { error } = await sb.from('resultados').update({ estado: b.dataset.d, comentario, decidido: new Date().toISOString() }).eq('id', b.dataset.res);
-    if (error) return toast(error.message);
-    toast({ me_gusta: 'Aprobado. Nada se publica sin tu sí aparte.', cambiar: 'Alción lo corrige y te avisa.', no: 'Descartado.' }[b.dataset.d]);
+    const { data, error } = await sb.from('resultados').update({ estado: b.dataset.d, comentario, decidido: new Date().toISOString() }).eq('id', b.dataset.res).eq('estado', 'por_aprobar').select('id');
+    if (error) return toast(errorNube(error));
+    toast(data.length ? { me_gusta: 'Aprobado. Nada se publica sin tu sí aparte.', cambiar: 'Alción lo corrige y te avisa.', no: 'Descartado.' }[b.dataset.d] : 'Esa validación ya tenía una decisión.');
     vInicio();
   });
 }
@@ -518,22 +750,46 @@ const Temas = {
     e.t = Date.now(); this.guardar('temas-abiertos', a); return !!e.o;
   },
   tocar(k, o) { const a = this.leer('temas-abiertos'); delete a[k]; a[k] = { o, t: Date.now() }; this.guardar('temas-abiertos', a); },
-  firma: os => { const u = os.find(x => x.respuesta); return u ? u.id + ':' + String(u.respuesta).length : ''; },
-  iniciar(lista) { if (!localStorage.getItem('temas-vistos')) this.guardar('temas-vistos', Object.fromEntries(lista.map(([k, os]) => [k, this.firma(os)]))); },
+  firma: os => { const u = os.find(x => x.estado==='lista'&&x.respuesta); return u ? u.id + ':' + String(u.respuesta).length : ''; },
   nuevo(k, os) { const f = this.firma(os); return !!f && this.leer('temas-vistos')[k] !== f; },
   visto(k, f) { const v = this.leer('temas-vistos'); delete v[k]; v[k] = f; this.guardar('temas-vistos', v); },
   irA(d) { const x = d.querySelector('[data-aqui]') || [...d.querySelectorAll('.burbuja-al,.burb-al')].pop(); if (x) { x.style.scrollMarginTop = '120px'; x.scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
-  activar(selector) {
-    document.querySelectorAll(selector).forEach(d => {
-      const s = d.querySelector('summary');
-      if (d.open) this.visto(d.dataset.k, d.dataset.f);
-      s.onclick = () => {
-        const abre = !d.open; this.tocar(d.dataset.k, abre);
-        if (abre) { this.visto(d.dataset.k, d.dataset.f); const n = s.querySelector('.nuevo'); if (n) n.remove(); setTimeout(() => this.irA(d), 60); }
-      };
-    });
-  },
 };
+const paginasTema = new Map(), temasAbiertos = new Map(), turnosVistos = new Set();
+let revisionTemas = 0;
+function estadoOrden(o, nueva = false) {
+  if (o.estado === 'nueva') return 'Recibida';
+  if (o.estado === 'en_cola') return rotuloCola(o);
+  if (o.estado === 'en_curso') return 'En curso' + (o.paso ? ' · ' + o.paso : '');
+  if (o.estado === 'error') return 'Error';
+  if (o.estado === 'cancelada') return 'Cancelada' + (o.motivo ? ' · ' + o.motivo : '');
+  return nueva ? 'Respuesta nueva' : 'Respondida';
+}
+async function consultarTema(id, negocio, antes) {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  const turno = await sb.from('ordenes').select('*').eq('negocio', negocio).eq('id', id).maybeSingle();
+  if (turno.error) throw turno.error;
+  if (!turno.data) return null;
+  const k = turno.data.hilo || id;
+  let consulta = sb.from('ordenes').select('*').eq('negocio', negocio).eq('hilo', k).order('creada', {ascending:false})
+    .order('id', {ascending:false}).limit(21);
+  if (antes) consulta = consulta.or(`creada.lt.${antes.creada},and(creada.eq.${antes.creada},id.lt.${antes.id})`);
+  const [filas, raiz] = await Promise.all([consulta, k === id ? turno : sb.from('ordenes').select('*').eq('negocio', negocio).eq('id', k).maybeSingle()]);
+  if (filas.error || raiz.error) throw filas.error || raiz.error;
+  return { k, raiz: raiz.data, turno: turno.data, ordenes: filas.data.slice(0,20), mas: filas.data.length > 20 };
+}
+function turnosDelTema(p) {
+  return [...new Map([p.raiz,p.turno,...(p.fijados||[]),...(p.previas||[]),...p.ordenes].filter(Boolean).map(o=>[o.id,o])).values()]
+    .sort((a,b)=>b.creada.localeCompare(a.creada)||b.id.localeCompare(a.id));
+}
+function marcarTurnosVistos(os) {
+  if (S.yo.legado) return;
+  const ids = os.filter(o => o.respuesta && !turnosVistos.has(o.id)).map(o => o.id);
+  if (!ids.length) return;
+  ids.forEach(id => turnosVistos.add(id));
+  sb.rpc('marcar_vistas', { p_ids: ids }).then(({error}) => { if (error) ids.forEach(id=>turnosVistos.delete(id)); },
+    () => ids.forEach(id=>turnosVistos.delete(id)));
+}
 async function vOrdenes() {
   const m = $('#vista'), primera = !$('#o-lista'); if (!primera) ponerCaja(); else m.innerHTML = cajaOrden() + '<div id="o-lista"><p class="vacio">Cargando…</p></div>'; activarOrden(vOrdenes);
   await pintarOrdenes();
@@ -543,52 +799,102 @@ async function vOrdenes() {
 // 2.0.17 (Raúl: «titila mientras piensa, parece un error»): al refrescar solo se reemplaza la lista, ya cargada,
 // y los temas abiertos siguen abiertos. Antes se borraba y redibujaba toda la pantalla cada 8 segundos.
 async function pintarOrdenes() {
-  // 2.0.32 (Raúl): lo que espera validación se ve y se decide dentro de su tema, no solo en Hoy
-  const [{ data }, { data: porValidar }] = await Promise.all([
-    sb.from('ordenes').select('*').eq('negocio', S.negocio).order('creada', { ascending: false }).limit(30),
-    sb.from('resultados').select('id,titulo,orden_id').eq('negocio', S.negocio).eq('estado', 'por_aprobar').limit(40)]);
-  if (!$('#o-lista')) return;
-  // 2.0.9: las órdenes de un mismo tema van juntas, con su título, su color y sus estrellas
-  const grupos = new Map();
-  (data || []).filter(o => !esResolutor(o)).forEach(o => { const k = o.hilo || o.id; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(o); });
-  // 2.0.13: quién pidió y quién lo vio (lo marca la base al abrir esta pantalla)
-  if (!S.yo.legado && (data || []).length) sb.rpc('marcar_vistas', { p_ids: data.map(o => o.id) }).then(() => {}, () => {});
+  const negocio = S.negocio, lista = $('#o-lista'), rev = ++revisionTemas;
+  const destino = S.destino?.vista === 'ordenes' ? S.destino : null;
+  const [ultimas, validacion, recientes] = await Promise.all([
+    sb.from('ordenes').select('*').eq('negocio', negocio).order('creada', {ascending:false}).order('id', {ascending:false}).limit(30),
+    sb.from('resultados').select('id,titulo,orden_id').eq('negocio', negocio).eq('estado','por_aprobar').limit(40),
+    sb.from('ordenes').select('*').eq('negocio', negocio).in('estado',['lista','error']).order('terminada',{ascending:false,nullsFirst:false}).limit(15)]);
+  const vigente = () => lista === $('#o-lista') && negocio === S.negocio && rev === revisionTemas;
+  if (!vigente()) return;
+  if (ultimas.error) { if (!lista.querySelector('details')) lista.textContent = 'No pude cargar las órdenes.'; return; }
+  const grupos = new Map(), porValidar = validacion.data || [];
+  const filas = [...new Map([...(recientes.data||[]),...(ultimas.data||[])].map(o=>[o.id,o])).values()]
+    .sort((a,b)=>b.creada.localeCompare(a.creada)||b.id.localeCompare(a.id));
+  const referencias = new Map(filas.map(o=>[o.id,o]));
+  const faltan = [...new Set(porValidar.map(r=>r.orden_id).filter(id=>id&&!referencias.has(id)))];
+  if (faltan.length) {
+    const {data} = await sb.from('ordenes').select('id,hilo').eq('negocio', negocio).in('id', faltan);
+    for (const o of data || []) referencias.set(o.id,o);
+  }
+  const validarTema = k => porValidar.filter(r=>{const o=referencias.get(r.orden_id);return o&&(o.hilo||o.id)===k});
+  for (const o of filas.filter(o=>!esResolutor(o))) {
+    const k=o.hilo||o.id;if(!grupos.has(k))grupos.set(k,[]);grupos.get(k).push(o);
+  }
+  const abrir = new Set([...grupos.keys()].filter(k=>Temas.abierto(k,validarTema(k).length)));
+  for (const [k,n] of temasAbiertos) if (n===negocio&&Temas.abierto(k,false)) abrir.add(k);
+  for (const r of porValidar) {
+    const o=referencias.get(r.orden_id);if(o&&Temas.abierto(o.hilo||o.id,true))abrir.add(o.hilo||o.id);
+  }
+  const destinoId = destino?.turno || (destino?.id?.startsWith('o') ? destino.id.slice(1) : null);
+  if (destinoId) abrir.add(destinoId);
+  const paginas = await Promise.all([...abrir].map(async id=>{
+    try{return [id,await consultarTema(id,negocio)];}catch(e){return [id,null];}
+  }));
+  if (!vigente()) return;
+  for (const [id,p] of paginas) {
+    if (!p) continue;
+    const previa=paginasTema.get(p.k)||{};
+    p.previas=previa.previas;p.masPrevias=previa.masPrevias;p.fijados=previa.fijados||[];
+    if (id===destinoId) {
+      Temas.tocar(p.k,true);destino.id='o'+p.k;
+      p.fijados=[...p.fijados.filter(o=>o.id!==p.turno.id),p.turno];
+    }
+    paginasTema.set(p.k,p);temasAbiertos.set(p.k,negocio);
+    grupos.set(p.k,turnosDelTema(p));
+  }
   const quien = o => o.origen === 'revisor' ? '🔎 revisor del día' : (o.creado_por && o.creado_por !== S.usuario.id && S.yo.correos[o.creado_por]) ? 'pidió ' + S.yo.correos[o.creado_por] : '';
   const vistos = o => (o.vista_por || []).filter(u => u !== o.creado_por).length;
-  const burbuja = o => `<div class="burbuja-yo">${o.origen === 'voz' ? '🎙 ' : ''}${h(o.texto)}<div class="muted peq">${hace(o.creada)}${quien(o) ? ' · ' + h(quien(o)) : ''}${vistos(o) ? ` · visto por ${vistos(o)}` : ''}</div></div>
-    <div class="burbuja-al">${o.estado === 'lista' || o.estado === 'error' ? `<div class="respuesta">${mdLigero(o.respuesta)}</div>`
-      : `<span class="muted">${o.estado === 'nueva' ? 'Recibida…' : o.estado === 'en_cola' ? '⏸ ' + h(rotuloCola(o)) : o.estado === 'cancelada' ? 'Cancelada' + (o.motivo ? ' · ' + h(o.motivo) : '') : `<span class="pensando"><i></i><i></i><i></i></span> ${h(o.paso || 'Alción está pensando')}`}</span>
-         ${accionesCola(o)}`}</div>`;
+  const burbuja = o => `<div class="burbuja-yo" data-dest="t${h(o.id)}">${o.origen==='voz'?'🎙 ':''}${h(o.texto)}<div class="muted peq">${hace(o.creada)}${quien(o)?' · '+h(quien(o)):''}${vistos(o)?' · visto por '+vistos(o):''}</div></div>
+    <div class="burbuja-al" data-k="respuesta-${h(o.id)}"><b>${h(estadoOrden(o))}</b>${o.respuesta?`<div class="respuesta">${mdLigero(o.respuesta)}</div>`:''}${accionesCola(o)}</div>`;
   // 2.0.11: cada tema cerrado como un chat (título, estrellas, en qué va); al tocarlo se despliega la conversación
   // 2.0.12 (pedido de Raúl): arriba lo que falta; abajo, en «Listo», lo que cerró el circuito (✦✦✦: programado, o
   // la consulta o corrección ya hecha). Un tema listo vuelve arriba si se le escribe algo nuevo.
   const etapaDe = os => Math.max(...os.map(o => Math.max(o.etapa || 0, o.estado === 'lista' ? 1 : 0)));
   const vivoDe = os => ['nueva', 'en_cola', 'en_curso'].includes(os[0].estado);
   const entradas = [...grupos.entries()];
-  Temas.iniciar(entradas);
+
   const listos = entradas.filter(([, os]) => etapaDe(os) >= 3 && !vivoDe(os)), abiertos = entradas.filter(e => !listos.includes(e));
   const pintar = lista => lista.map(([k, os], i) => {
     const raiz = os.find(o => o.id === k) || os[os.length - 1];
     const titulo = raiz.titulo || os.find(o => o.titulo)?.titulo || tituloCorto(raiz.texto);
     const etapa = Math.max(...os.map(o => Math.max(o.etapa || 0, o.estado === 'lista' ? 1 : 0)));
-    const ult = os[0], vivo = ['nueva', 'en_cola', 'en_curso'].includes(ult.estado);
-    const enQue = vivo ? (ult.estado === 'en_curso' ? 'Alción trabaja' : 'En cola') : ['Recibida', 'Entendida', 'Aprobada · falta programar', 'Programada'][etapa];
-    return `<details class="hilo" data-k="${h(k)}" data-f="${h(Temas.firma(os))}" data-dest="o${h(k)}" style="--c:${colorNeg(S.negocio)}" ${Temas.abierto(k, (porValidar || []).some(r => os.some(o => o.id === r.orden_id))) ? 'open' : ''}><summary class="hilo-tit">${estrellas(etapa)}<span>${h(titulo)}${Temas.nuevo(k, os) ? '<b class="nuevo" style="color:#f2c46d;font-size:13px"> ● nuevo</b>' : ''}</span><small class="muted">${h(enQue)} · ${hace(ult.creada)}${os.length > 1 ? ` · ${os.length} mensajes` : ''}</small></summary>
-      ${os.slice().reverse().map(burbuja).join('')}
-      ${(porValidar || []).filter(r => os.some(o => o.id === r.orden_id)).map(r => `<div class="card" data-aqui style="border:1px solid var(--warn,#e6b84c);margin-top:10px"><b>Espera tu validación:</b> ${h(r.titulo || '')}<div class="fila" style="margin-top:8px"><button class="ghost" data-rv="${r.id}" data-d="no">No</button><button class="ghost" data-rv="${r.id}" data-d="cambiar">Cambiar</button><button class="btn" data-rv="${r.id}" data-d="me_gusta">Me gusta</button></div></div>`).join('')}
+    const ult = os[0], pagina = paginasTema.get(k), valida = validarTema(k), abierto = Temas.abierto(k,valida.length);
+    if (abierto && pagina) { Temas.visto(k,Temas.firma(os)); marcarTurnosVistos(os); }
+    const nueva = Temas.nuevo(k,os);
+    return `<details class="hilo" data-k="${h(k)}" data-dest="o${h(k)}" style="--c:${colorNeg(negocio)}" ${abierto?'open':''}><summary class="hilo-tit">${estrellas(etapa)}<span>${h(titulo)}</span><small class="${nueva?'nuevo':'muted'}">${h(estadoOrden(ult,nueva))}${nueva&&ult.estado!=='lista'?' · Respuesta nueva de un turno anterior':''} · ${hace(ult.creada)}</small></summary>
+      ${abierto ? (pagina ? `${(pagina.masPrevias??pagina.mas)?`<button class="ghost" data-anteriores="${h(k)}">Cargar turnos anteriores</button>`:''}${os.slice().reverse().map(burbuja).join('')}` :
+        '<p class="muted">No pude cargar el tema. Ciérralo y vuelve a abrirlo.</p>') : ''}
+      ${valida.map(r => `<div class="card" data-aqui style="border:1px solid var(--warn,#e6b84c);margin-top:10px"><b>Espera tu validación:</b> ${h(r.titulo || '')}<div class="fila" style="margin-top:8px"><button class="ghost" data-rv="${r.id}" data-d="no">No</button><button class="ghost" data-rv="${r.id}" data-d="cambiar">Cambiar</button><button class="btn" data-rv="${r.id}" data-d="me_gusta">Me gusta</button></div></div>`).join('')}
       ${puede('ordenar') ? `<div class="fila acciones-hilo"><button class="ghost" data-responder-hilo="${h(k)}" data-tit="${h(titulo)}">↩ Responder</button><button class="ghost" data-rapido="que" data-hilo="${h(k)}" data-tit="${h(titulo)}">¿Qué pasó?</button><button class="ghost" data-rapido="termina" data-hilo="${h(k)}" data-tit="${h(titulo)}">Termínalo</button></div>` : ''}</details>`;
   }).join('');
   pintarSin($('#o-lista'), `<p class="muted peq" style="margin:4px 2px 8px">✦ entendido · ✦✦ hecho y aprobado · ✦✦✦ programado o terminado</p>`
     + (abiertos.length ? pintar(abiertos) : (entradas.length ? '<p class="vacio">Nada pendiente: todo está listo.</p>' : '<p class="vacio">Todavía no hay órdenes para este negocio.</p>'))
     + (listos.length ? `<h2 style="margin-top:22px">✔ Listo (${listos.length})</h2><div class="listos">${pintar(listos)}</div>` : ''));
-  Temas.activar('#o-lista details.hilo');
+  for (const d of lista.querySelectorAll('details.hilo')) {
+    d.open = Temas.abierto(d.dataset.k,validarTema(d.dataset.k).length);
+    d.querySelector('summary').onclick = () => {
+      const abre=!d.open;Temas.tocar(d.dataset.k,abre);
+      if (abre) temasAbiertos.set(d.dataset.k,negocio);
+      setTimeout(()=>{if(lista===$('#o-lista'))pintarOrdenes()},0);
+    };
+  }
+  lista.querySelectorAll('[data-anteriores]').forEach(b=>b.onclick=async()=>{
+    const k=b.dataset.anteriores,p=paginasTema.get(k),ultimo=(p.previas?.length?p.previas:p.ordenes).at(-1);
+    b.disabled=true;
+    try{
+      const anterior=await consultarTema(k,negocio,ultimo),actual=paginasTema.get(k);
+      actual.previas=[...(actual.previas||[]),...anterior.ordenes];actual.masPrevias=anterior.mas;
+      if(lista===$('#o-lista'))await pintarOrdenes();
+    }catch(e){toast(errorNube(e))}finally{b.disabled=false;}
+  });
   document.querySelectorAll('[data-rv]').forEach(b => b.onclick = async e => {
     e.preventDefault();
     let comentario = null;
     if (b.dataset.d === 'cambiar') { comentario = prompt('¿Qué cambio quieres? Alción lo corrige en este tema.'); if (!comentario) return; }
-    const { error } = await sb.from('resultados').update({ estado: b.dataset.d, comentario, decidido: new Date().toISOString() }).eq('id', b.dataset.rv).eq('estado', 'por_aprobar');
-    if (error) return toast(error.message);
-    toast({ me_gusta: 'Aprobado. Nada se publica sin tu sí aparte.', cambiar: 'Alción lo corrige y te avisa.', no: 'Descartado.' }[b.dataset.d]);
+    const { data, error } = await sb.from('resultados').update({ estado: b.dataset.d, comentario, decidido: new Date().toISOString() }).eq('id', b.dataset.rv).eq('estado', 'por_aprobar').select('id');
+    if (error) return toast(errorNube(error));
+    toast(data.length ? { me_gusta: 'Aprobado. Nada se publica sin tu sí aparte.', cambiar: 'Alción lo corrige y te avisa.', no: 'Descartado.' }[b.dataset.d] : 'Esa validación ya tenía una decisión.');
     vOrdenes();
   });
   document.querySelectorAll('[data-responder-hilo]').forEach(b => b.onclick = e => {
@@ -602,11 +908,10 @@ async function pintarOrdenes() {
     const texto = b.dataset.rapido === 'que'
       ? `¿Qué pasó con «${t}»? Dime en qué va, qué falta y quién lo tiene que hacer. Si te toca a ti, hazlo.`
       : `Termina «${t}» hasta el final. Lo que falte, hazlo tú; si algo no se puede como se pidió, haz la parte posible y dime cómo completar el resto.`;
-    S.respondiendo = { hilo: b.dataset.hilo, titulo: t, negocio: S.negocio };
     b.disabled = true;
-    const { error } = await enviarOrden(texto);
-    S.respondiendo = null;
-    if (error) return toast('No se envió: ' + error.message);
+    const { error } = await enviarOrden(texto, { hilo: b.dataset.hilo, titulo: t.slice(0,120) });
+    b.disabled = false;
+    if (error) return toast('No se envió: ' + errorNube(error));
     toast(b.dataset.rapido === 'que' ? 'Le pregunté a Alción por ese tema.' : 'Alción lo termina y te avisa.');
     vOrdenes();
   });
@@ -624,26 +929,19 @@ async function vMetricas() {
   const m = $('#vista'); m.innerHTML = '<p class="vacio">Cargando métricas…</p>';
   if (S.negocio && !S.yo.legado) sb.rpc('pedir_metricas', { p_negocio: S.negocio }).then(() => {}, () => {});   // 2.0.15: datos frescos al abrir
   try { await vMetricasPintar(m); } catch (e) {
-    m.innerHTML = `<p class="vacio">Una parte de Métricas falló al dibujarse (${h(e.message || e)}). Ya quedó anotado para el constructor; vuelve a intentarlo en un momento.</p>`;
+    m.innerHTML = `<p class="vacio">Una parte de Métricas no se pudo mostrar. Ya quedó anotado para el constructor; vuelve a intentarlo en un momento.</p>`;
     try { await sb.from('mejoras').insert({ texto: 'Métricas no se dibujó en el teléfono: ' + String(e.message || e).slice(0, 300), origen: 'telefono', tipo: 'error', estado: 'nueva', autor: S.usuario.id, negocio: S.negocio }); } catch (x) { }
   }
 }
 async function vMetricasPintar(m) {
   const verMeta = !S.yo.legado ? S.negocios.some(n => puede('meta', n.id)) : true;
-  const [{ data }, { data: aprob }, mm] = await Promise.all([
+  const [{ data }, mm] = await Promise.all([
     sb.from('metricas').select('*').order('fecha', { ascending: false }).limit(60),
-    sb.from('ordenes').select('id,hilo,titulo,texto,etapa,negocio,creada').gte('etapa', 2).order('creada', { ascending: false }).limit(200),
     // 2.0.13: el gasto de Meta vive aparte y solo lo leen el administrador y quien tenga el permiso «meta»
     !S.yo.legado && verMeta ? sb.from('metricas_meta').select('*').order('fecha', { ascending: false }).limit(60) : Promise.resolve({ data: [] })]);
   const ult = {}; (data || []).forEach(r => { if (!ult[r.negocio]) ult[r.negocio] = r; });
   const metaDe = {}; ((mm && mm.data) || []).forEach(r => { if (!metaDe[r.negocio]) metaDe[r.negocio] = r.datos; });
   Object.values(ult).forEach(r => { if (!r.datos.meta && metaDe[r.negocio]) r.datos = { ...r.datos, meta: metaDe[r.negocio] }; if (!puede('meta', r.negocio)) r.datos = { ...r.datos, meta: null }; });
-  // 2.0.11: lo aprobado que falta programar = temas cuya etapa máxima es ✦✦ (aprobado), por negocio
-  const porProgramar = neg => {
-    const g = new Map();   // (porProgramar)
-    (aprob || []).filter(o => o.negocio === neg).forEach(o => { const k = o.hilo || o.id; const x = g.get(k); if (!x || (o.etapa || 0) > x.etapa) g.set(k, { etapa: o.etapa || 0, titulo: o.titulo || (x && x.titulo) || tituloCorto(o.texto) }); else if (!x.titulo && o.titulo) x.titulo = o.titulo; });
-    return [...g.values()].filter(x => x.etapa === 2);
-  };
   const d = (ult[S.negocio] || {}).datos;
   const todos = Object.values(ult).map(r => r.datos);
   const suma = k => todos.reduce((a, x) => a + (Number(x[k]) || 0), 0);
@@ -662,18 +960,6 @@ async function vMetricasPintar(m) {
     if (ae && !ae.base) html += `<div class="card sin-conexion" id="m-afuera"><b>🔎 Afuera: falta el análisis base</b><div class="peq">Primero se estudia la competencia, lo que buscan las personas, las tendencias y el lugar. Va primero en la cola${ae.encargado ? ' (ya está encargado en la laptop)' : ''}; mientras tanto el contenido sale igual, marcado con fiabilidad baja (−50 a −70 %).</div></div>`;
     else if (ae && ae.base) html += `<details class="card" id="m-afuera"><summary><b>🔎 Afuera</b> <small class="muted">· ${ae.tipo === 'base' ? 'análisis base' : 'ronda'} ${hace(ae.ultimo)} · lunes y jueves</small> <span class="ag-ver">Ver ▾</span></summary><div class="peq" style="white-space:pre-wrap;margin-top:8px">${mdLigero(ae.texto || '')}</div></details>`;
   }
-  { // 2.0.11 · Agenda: programado y por programar, cerrada; se abre al tocarla
-    const ag = (d && d.agenda) || {}, pp = porProgramar(S.negocio);
-    const fecha = f => new Date(f.length > 10 ? f + 'Z' : f + 'T12:00:00Z').toLocaleString('es', { weekday: 'short', day: 'numeric', month: 'short', hour: f.length > 10 ? '2-digit' : undefined, minute: f.length > 10 ? '2-digit' : undefined });
-    html += `<details class="card agenda" id="m-agenda"><summary><span class="ag-n"><b>${ag.programadas_7d != null ? ag.programadas_7d : '—'}</b><small>programadas<br>7 días</small></span>
-      <span class="ag-n ${pp.length ? 'warn' : ''}"><b>${pp.length}</b><small>aprobadas sin<br>programar</small></span><span class="ag-ver">Ver ▾</span></summary>
-      ${ag.falta ? `<p class="peq warn" style="margin:10px 0 0">⚠ ${h(ag.falta)}</p>` : ''}
-      ${pp.length ? `<div class="ag-t">Por programar</div>${pp.map(x => `<div class="ag-i">✦✦ ${h(x.titulo)}${puede('programar') && !esAdmin() ? ` <button class="ghost peq" data-programar="${h(x.titulo)}">Programar</button>` : ''}</div>`).join('')}` : ''}
-      ${ag.publicadas_7d ? `<div class="ag-t">Publicado en 7 días</div><div class="ag-i">${Object.entries(ag.publicadas_7d).map(([r, n]) => `${h(r)}: <b>${n}</b>`).join(' · ')}${d.nativas ? `<div class="muted peq">Incluye ${d.nativas.total} hechas directo en la red (nativas).</div>` : ''}</div>` : ''}
-      <div class="ag-t">Programado${ag.hasta ? ` (hasta ${h(fecha(ag.hasta))})` : ''}</div>
-      ${(ag.proximas || []).map(x => `<div class="ag-i"><b>${h(fecha(x.fecha))}</b> · ${h(x.redes.join(', '))}<div class="muted peq">${h(x.texto)}</div></div>`).join('') || '<div class="muted peq">Nada programado en GoHighLevel.</div>'}
-      ${ag.programadas_14d != null ? `<div class="muted peq" style="margin-top:6px">${ag.programadas_14d} piezas en 14 días (cada pieza cuenta una vez aunque vaya a varias redes).</div>` : ''}</details>`;
-  }
   if (!d) html += '<p class="vacio">Sin métricas todavía. La laptop las sube cuando lee GoHighLevel y Meta.</p>';
   else {
     const crec = d.crecimiento_pct != null ? `${d.crecimiento_pct > 0 ? '+' : ''}${d.crecimiento_pct}%` : `+${num(d.seguidores_nuevos)}`;
@@ -688,6 +974,14 @@ async function vMetricasPintar(m) {
     const redes = Object.entries(d.por_red || {}).filter(([, v]) => v.vistas);
     const max = Math.max(1, ...redes.map(([, v]) => v.vistas));
     if (redes.length) html += '<h2>Vistas por red</h2><div class="card">' + redes.map(([r, v]) => `<div class="barra"><span class="n">${h(r)}</span><span class="b" style="width:${Math.round(v.vistas * 60 / max)}%"></span><span>${num(v.vistas)}</span></div>`).join('') + '</div>';
+    // 2.0.40 (sección 6, punto 3): seguidores nuevos por semana y por red, guardados en la nube (igual que la computadora)
+    const hs = (d.historia_seguidores || []).slice(-8).reverse(), ss = d.seguidores_semana;
+    if (hs.length) {
+      const rs = [...new Set(hs.flatMap(s => Object.keys(s.por_red || {})))].sort();
+      const nr = r => ({ tiktok: 'TikTok', facebook: 'Facebook', instagram: 'Instagram', youtube: 'YouTube', linkedin: 'LinkedIn' })[r] || r;
+      const dm = f => f ? new Date(f + 'T12:00:00Z').toLocaleDateString('es', { day: 'numeric', month: 'short' }) : '';
+      html += `<h2>Seguidores nuevos por semana</h2><div class="card" id="m-semanas"><table style="width:100%;border-collapse:collapse;font-size:14px"><tr><th style="text-align:left">Semana</th><th>Total</th>${rs.map(r => `<th>${h(nr(r))}</th>`).join('')}</tr>${hs.map(s => `<tr><td>del ${h(dm(s.lunes))}</td><td style="text-align:center"><b>${num(s.total)}</b></td>${rs.map(r => `<td style="text-align:center">${num((s.por_red || {})[r])}</td>`).join('')}</tr>`).join('')}</table><div class="muted peq">Cada semana guarda su última lectura de 7 días en la nube.${ss ? ` Frente a los 7 días anteriores: ${ss.cambio > 0 ? '+' : ''}${ss.cambio}.` : ' La diferencia aparece cuando haya una lectura de hace una semana.'}</div></div>`;
+    }
     const mp = d.mejor_publicacion;
     const desglose = x => x.puntaje != null ? `💬 ${num(x.comentarios)} · ♥ ${num(x.me_gusta)} · ↗ ${num(x.compartidos)}` : `${num(x.interacciones)} interacciones`;
     if (mp && (mp.por_formato || []).length) html += `<h2>Lo mejor de cada formato · 30 días</h2><div class="card">${mp.por_formato.map(x => `<div class="ag-i"><b>Mejor ${h(String(x.formato || 'publicación').toLowerCase())}</b> · ${h(x.red)} · ${h(x.fecha)}<div class="peq">${h(x.texto.slice(0, 110))}</div><div class="muted peq">${desglose(x)} · entre ${num(x.comparadas)} de su tipo</div></div>`).join('')}
@@ -696,7 +990,7 @@ async function vMetricasPintar(m) {
         ${(mp.sin_datos || []).length ? `<p class="muted" style="margin:6px 0 0">GoHighLevel no informa interacciones de ${h(mp.sin_datos.join(', '))}: sus comentarios no entran en la comparación.</p>` : ''}</details></div>`;
     else if (mp && mp.sin_detalle) html += `<h2>Lo mejor de cada formato · 30 días</h2><div class="card peq">${h(mp.texto)}</div>`;
     else if (mp) html += `<h2>Mejor publicación · 30 días</h2><div class="card"><div class="peq">${h(mp.texto)}</div><div class="muted peq">${h(mp.red)} · ${h(mp.fecha)} · ${desglose(mp)}</div></div>`;
-    if (d.medicion) { try { html += `<details class="card detalle-med" id="m-detalle"><summary><b>Detalle del crecimiento</b> <span class="muted peq">· embudo, escalera de niveles, barra y criterios (lo analiza Alción)</span></summary>${pintarMedicion(d.medicion)}</details>`; } catch (e) { html += `<p class="muted peq">El detalle no se pudo mostrar (${h(e.message)}).</p>`; } }
+    if (d.medicion) { try { html += `<details class="card detalle-med" id="m-detalle"><summary><b>Detalle del crecimiento</b> <span class="muted peq">· embudo, escalera de niveles, barra y criterios (lo analiza Alción)</span></summary>${pintarMedicion(d.medicion)}</details>`; } catch (e) { html += `<p class="muted peq">El detalle no se pudo mostrar.</p>`; } }
     if ((d.sugerencias || []).length) html += `<h2>Optimizaciones sugeridas</h2><div class="card">${d.sugerencias.map(s => `<div style="display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)"><span style="font-size:20px">${{ conectar: '🔗', publicar: '📅', repartir: '⚖️', probar: '🌱', medir: '📊' }[s.tipo] || '💡'}</span><span>${h(s.texto)}</span></div>`).join('')}
       <div class="fila" style="margin-top:10px"><button class="ghost" id="m-sug">Que Alción me ayude con esto</button></div></div>`;
     if (d.vistas_por_publicacion && !d.vistas_por_publicacion.disponible) html += `<details class="peq card"><summary class="muted">¿Y las vistas de cada publicación?</summary><p class="muted" style="margin:6px 0">${h(d.vistas_por_publicacion.por_que)}</p><p class="muted" style="margin:0">${h(d.vistas_por_publicacion.senal)}</p></details>`;
@@ -708,19 +1002,57 @@ async function vMetricasPintar(m) {
     <div class="kpi"><span>Conversaciones</span><b>${num(suma('conversaciones_30d'))}</b><span>30 días</span></div>
     ${verMeta ? `<div class="kpi"><span>Costo por resultado</span><b>${res ? 'US$' + (gasto / res).toFixed(2) : '—'}</b><span>US$${num(Math.round(gasto))} invertidos</span></div>` : ''}</div>`;
   m.innerHTML = html;
-  document.querySelectorAll('[data-programar]').forEach(b => b.onclick = async e => {
-    e.preventDefault();
-    const { error } = await sb.from('ordenes').insert({ negocio: S.negocio, origen: 'texto', creado_por: S.usuario.id, titulo: b.dataset.programar.slice(0, 120),
-      texto: `Programa en GoHighLevel la pieza ya aprobada por el administrador «${b.dataset.programar}», en su fecha de la parrilla o en el próximo hueco bueno. Solo lo aprobado: si no está aprobada, no la programes y avísame.` });
-    toast(error ? error.message : 'Enviado: Alción la programa (lo aprobado por el administrador).');
-  });
   const bs = $('#m-sug');
   if (bs) bs.onclick = async () => {
     const lista = (d.sugerencias || []).map(s => '- ' + s.texto).join('\n');
     const { error } = await sb.from('ordenes').insert({ negocio: S.negocio, origen: 'texto', creado_por: S.usuario.id,
       texto: `Revisa estas optimizaciones sugeridas para mejores resultados y dime en pocas líneas cuál conviene primero, qué haces tú y qué tengo que hacer yo (por ejemplo, conectar o iniciar sesión en alguna red). No publiques ni conectes nada sin mi sí.\n${lista}` });
-    toast(error ? error.message : 'Enviado a Alción: te responde en Órdenes.');
+    toast(error ? errorNube(error) : 'Enviado a Alción: te responde en Órdenes.');
   };
+}
+
+// ---------- 2.0.40 (5.3): Calendario, con el mismo nombre y lo mismo que en la computadora ----------
+// Reúne lo que antes estaba dentro de Métricas: en producción, lo aprobado por programar, lo programado y lo publicado.
+// Lo aprobado que falta programar = temas cuya etapa máxima es ✦✦ (aprobado) en este negocio (2.0.11).
+function porProgramarDe(aprob, neg) {
+  const g = new Map();
+  (aprob || []).filter(o => o.negocio === neg).forEach(o => { const k = o.hilo || o.id; const x = g.get(k); if (!x || (o.etapa || 0) > x.etapa) g.set(k, { tema: k, etapa: o.etapa || 0, titulo: o.titulo || (x && x.titulo) || tituloCorto(o.texto) }); else if (!x.titulo && o.titulo) x.titulo = o.titulo; });
+  return [...g.values()].filter(x => x.etapa === 2);
+}
+async function vCalendario() {
+  const m = $('#vista'); if (!$('#cal')) m.innerHTML = '<div id="cal"><p class="vacio">Cargando calendario…</p></div>';
+  const neg = S.negocio;
+  const [met, ap, pr] = await Promise.all([
+    sb.from('metricas').select('negocio,datos,actualizado').eq('negocio', neg).order('fecha', { ascending: false }).limit(1),
+    sb.from('ordenes').select('id,hilo,titulo,texto,etapa,negocio,creada').eq('negocio', neg).gte('etapa', 2).order('creada', { ascending: false }).limit(200),
+    sb.from('ordenes').select('*').eq('negocio', neg).in('estado', ['nueva', 'en_cola', 'en_curso']).order('creada', { ascending: false }).limit(20)]);
+  const caja = $('#cal'); if (!caja || S.vista !== 'calendario' || S.negocio !== neg) return;
+  const error = met.error || ap.error || pr.error;
+  if (error) { caja.innerHTML = `<p class="vacio">${h(errorNube(error))}</p>`; return; }
+  const fila = (met.data || [])[0], d = (fila && fila.datos) || {}, ag = d.agenda || {}, pp = porProgramarDe(ap.data, neg);
+  let html = `<h2>Calendario de ${h(nombreNegocio(neg))}</h2>`;
+  html += `<h2>En producción</h2><div class="card">${(pr.data || []).map(o => `<div class="ag-i"><b>${h(o.titulo || tituloCorto(o.texto))}</b><div class="muted peq">${h(estadoOrden(o))}</div></div>`).join('') || '<div class="muted peq">Nada en producción.</div>'}</div>`;
+    const fecha = f => new Date(f.length > 10 ? f + 'Z' : f + 'T12:00:00Z').toLocaleString('es', { weekday: 'short', day: 'numeric', month: 'short', hour: f.length > 10 ? '2-digit' : undefined, minute: f.length > 10 ? '2-digit' : undefined });
+    html += `<details class="card agenda" id="m-agenda" open><summary><span class="ag-n"><b>${ag.programadas_7d != null ? ag.programadas_7d : '—'}</b><small>programadas<br>7 días</small></span>
+      <span class="ag-n ${pp.length ? 'warn' : ''}"><b>${pp.length}</b><small>aprobadas sin<br>programar</small></span><span class="ag-ver">Ver ▾</span></summary>
+      ${ag.falta ? `<p class="peq warn" style="margin:10px 0 0">⚠ ${h(ag.falta)}</p>` : ''}
+      ${pp.length ? `<div class="ag-t">Por programar</div>${pp.map(x => `<div class="ag-i">✦✦ ${h(x.titulo)}${puede('programar') || puede('ordenar') ? ` <button class="ghost peq" data-programar="${h(x.tema)}">Programar</button>` : ''}</div>`).join('')}` : ''}
+      ${ag.publicadas_7d ? `<div class="ag-t">Publicado en 7 días</div><div class="ag-i">${Object.entries(ag.publicadas_7d).map(([r, n]) => `${h(r)}: <b>${n}</b>`).join(' · ')}${d.nativas ? `<div class="muted peq">Incluye ${d.nativas.total} hechas directo en la red (nativas).</div>` : ''}</div>` : ''}
+      <div class="ag-t">Programado${ag.hasta ? ` (hasta ${h(fecha(ag.hasta))})` : ''}</div>
+      ${(ag.proximas || []).map(x => `<div class="ag-i"><b>${h(fecha(x.fecha))}</b> · ${h(x.redes.join(', '))}<div class="muted peq">${h(x.texto)}</div></div>`).join('') || '<div class="muted peq">Nada programado en GoHighLevel.</div>'}
+      ${ag.programadas_14d != null ? `<div class="muted peq" style="margin-top:6px">${ag.programadas_14d} piezas en 14 días (cada pieza cuenta una vez aunque vaya a varias redes).</div>` : ''}</details>`;
+  if (!fila) html += '<p class="vacio">Lo programado y lo publicado llegan cuando la computadora lee GoHighLevel.</p>';
+  else html += `<p class="muted peq">Actualizado ${hace(fila.actualizado)}.</p>`;
+  pintarSin(caja, html);
+  // 2.0.40 (arreglo 4): el pedido nace en la nube (programar_pieza), que revisa el permiso, que la pieza esté aprobada
+  // y que no haya otro pedido abierto en ese tema. Sirve con «Programar lo aprobado» o con «Pedir cosas a Alción».
+  document.querySelectorAll('[data-programar]').forEach(b => b.onclick = async e => {
+    e.preventDefault(); if (b.disabled) return; b.disabled = true;
+    const { error } = await sb.rpc('programar_pieza', { p_tema: b.dataset.programar });
+    if (error) { b.disabled = false; return toast(errorNube(error)); }
+    b.textContent = 'Pedido ✓';
+    toast('Enviado: Alción la programa en su fecha. Solo lo aprobado.');
+  });
 }
 
 // ---------- Bandeja de comentarios y mensajes ----------
@@ -730,11 +1062,12 @@ function sinDestino(t) { return String(t || '').replace(/\s*\[destino:\{.*?\}\]/
 async function vBandeja() {
   const m = $('#vista'); if (!$('#b-lista')) m.innerHTML = '<div id="b-lista"><p class="vacio">Cargando…</p></div>';
   const [com, ap, hr, hs, ho] = await Promise.all([
-    sb.from('comentarios').select('*').eq('negocio', S.negocio).in('estado', ['nuevo', 'aprobada', 'error']).order('publicado', { ascending: false }).limit(40),
+    // 2.0.40 (arreglo 7): también las enviadas de los últimos 3 días, para ver que salieron y a qué hora
+    sb.from('comentarios').select('*').eq('negocio', S.negocio).or(`estado.in.(nuevo,aprobada,error),and(estado.eq.enviada,decidido.gte.${new Date(Date.now() - 3 * 864e5).toISOString()})`).order('publicado', { ascending: false }).limit(40),
     sb.from('aprobaciones').select('*').eq('estado', 'esperando').order('creada', { ascending: false }),
     sb.from('aprobaciones').select('*').neq('estado', 'esperando').order('respondida', { ascending: false }).limit(15),
     sb.from('resultados').select('id,negocio,titulo,estado,decidido,creado').order('creado', { ascending: false }).limit(15),
-    sb.from('ordenes').select('id,negocio,texto,titulo,respuesta,estado,terminada,creada,origen').order('creada', { ascending: false }).limit(60)]);
+    sb.from('ordenes').select('id,negocio,hilo,texto,titulo,respuesta,estado,terminada,creada,origen').order('creada', { ascending: false }).limit(60)]);
   // 2.0.12 (pedido de Raúl): después de «Sí», saber en qué terminó. El permiso se pidió dentro de la orden que Alción
   // estaba haciendo en ese negocio a esa hora; su estado dice si la tarea se terminó.
   const finDe = a => {
@@ -751,7 +1084,7 @@ async function vBandeja() {
     ...(hr.data || []).map(a => ({ f: a.respondida, t: `${{ aprobada: '✅ Aprobaste', rechazada: a.nota ? '💬 Respondiste' : '⛔ Rechazaste', vencida: '⌛ Sin respuesta', cancelada: '· Cancelada' }[a.estado] || a.estado}: ${a.que_hace || a.titulo}${a.nota ? ` («${a.nota}»)` : ''}`, n: a.negocio, fin: a.estado === 'aprobada' ? finDe(a) : null })),
     ...(hs.data || []).map(r => ({ f: r.decidido || r.creado, t: `${{ por_aprobar: '🖼️ Para validar', me_gusta: '👍 Te gustó', cambiar: '✏️ Pediste cambios', no: '👎 Descartaste' }[r.estado]}: ${r.titulo}`, n: r.negocio })),
     ...(ho.data || []).filter(o => ['lista', 'error', 'cancelada'].includes(o.estado)).slice(0, 15).map(o => ({ f: o.terminada || o.creada,
-      dest: o.origen === 'revisor' ? destinoEn(o.respuesta) : null,
+      dest: o.origen === 'revisor' ? destinoEn(o.respuesta) : {vista:'ordenes',negocio:o.negocio,id:'o'+(o.hilo||o.id),turno:o.id},
       t: o.origen === 'revisor' && o.estado === 'lista' && o.respuesta ? `🔎 ${sinDestino(o.respuesta).slice(0, 260)}`
         : `${{ lista: '✔️ Orden lista', error: '⚠️ No se pudo', cancelada: '· Cancelaste' }[o.estado]}: ${o.texto.slice(0, 90)}`, n: o.negocio }))]
     .filter(x => x.f).sort((a, b) => new Date(b.f) - new Date(a.f)).slice(0, 30);
@@ -764,29 +1097,41 @@ async function vBandeja() {
   // 2.0.34 (Raúl: «estoy en Discípulos y la bandeja me muestra Aquí Contigo»): aquí solo el cliente elegido; lo de otros, en un aviso.
   const mias = (ap.data || []).filter(a => !a.negocio || a.negocio === S.negocio), fuera = (ap.data || []).filter(a => a.negocio && a.negocio !== S.negocio);
   const avisoFuera = fuera.length ? `<div class="card aviso-otros"><b>🔔 En otros clientes:</b> ${[...new Set(fuera.map(a => a.negocio))].map(n => `<button class="ghost chico" data-cambiar-neg="${h(n)}">${h(nombreNegocio(n))} (${fuera.filter(a => a.negocio === n).length})</button>`).join(' ')}<div class="peq muted">Toca uno para abrir ese cliente y decidir allí.</div></div>` : '';
-  pintarSin(caja, `<h2>Alción te pide en ${h(nombreNegocio(S.negocio))} (${mias.length})</h2>` + avisoFuera + (mias.map(tarjetaPermiso).join('') || '<p class="vacio">Nada esperando tu sí en este cliente.</p>') + corrPlegadas
+  pintarSin(caja, `<h2>Alción te pide en ${h(nombreNegocio(S.negocio))} (${mias.length})</h2>` + avisoFuera + (mias.map(tarjetaPermiso).join('') || '<p class="vacio">Nada esperando tu sí en este cliente.</p>') + [...permisosRecientes.values()].filter(a => a.negocio === S.negocio && a.hasta >= Date.now()).map(tarjetaPermiso).join('') + corrPlegadas
     + (() => {   // 2.0.8: solo los 3 últimos a la vista; el resto, plegado (pedido de Raúl)
       hist.splice(0, hist.length, ...hist.filter(x => !x.n || x.n === S.negocio));   // 2.0.34: historial del cliente elegido
-      const fila = x => `<div class="peq" style="padding:6px 0;border-bottom:1px solid var(--line)">${h(x.t)}${x.dest ? ` <button class="ghost chico" data-ir='${h(JSON.stringify(x.dest))}'>Arreglarlo ›</button>` : ''}${x.fin ? `<div class="${x.fin.startsWith('⚠') ? 'warn' : x.fin.startsWith('✔') ? 'ok' : 'muted'}">${h(x.fin)}</div>` : ''}<div class="muted">${h(nombreNegocio(x.n))} · ${hace(x.f)}</div></div>`;
+      const fila = x => `<div class="peq" style="padding:6px 0;border-bottom:1px solid var(--line)">${h(x.t)}${x.dest ? ` <button class="ghost chico" data-ir='${h(JSON.stringify(x.dest))}'>${x.dest.vista==='ordenes'?'Abrir tema':'Arreglarlo'} ›</button>` : ''}${x.fin ? `<div class="${x.fin.startsWith('⚠') ? 'warn' : x.fin.startsWith('✔') ? 'ok' : 'muted'}">${h(x.fin)}</div>` : ''}<div class="muted">${h(nombreNegocio(x.n))} · ${hace(x.f)}</div></div>`;
       if (!hist.length) return `<h2>Historial</h2><div class="card"><span class="muted">Sin movimientos todavía.</span></div>`;
       return `<h2>Historial</h2><div class="card">${hist.slice(0, 3).map(fila).join('')}${hist.length > 3
         ? `<details class="plegado"><summary>Ver todo el historial (${hist.length - 3} más)</summary>${hist.slice(3).map(fila).join('')}</details>` : ''}</div>`;
     })()
     + `<h2>Comentarios y mensajes de ${h(nombreNegocio(S.negocio))}</h2>` + ((data || []).map(c => `<div class="card"><div class="tit">${h(c.autor || 'Alguien')} <span class="muted peq">· ${h(c.red || '')} · ${hace(c.publicado)}</span></div>
     <div>${h(c.texto)}</div>${c.enlace ? `<div class="peq"><a href="${h(c.enlace)}" target="_blank" style="color:var(--acc)">Ver publicación</a></div>` : ''}
-    ${c.estado === 'aprobada' ? `<div class="muted peq" style="margin-top:6px">Respuesta aprobada: «${h(c.respuesta)}». Se envía desde la laptop.</div>` :
-      !puede('aprobar', c.negocio) ? `<div class="muted peq" style="margin-top:6px">Responder es enviar: lo aprueba el administrador.</div>` : `<textarea rows="2" id="r-${h(c.id)}" style="margin-top:8px">${h(c.respuesta_sugerida || '')}</textarea>
-      <div class="fila" style="margin-top:6px"><button class="ghost" data-ign="${h(c.id)}">Ignorar</button><button class="btn" data-resp="${h(c.id)}">Aprobar respuesta</button></div>`}</div>`).join('')
-    || '<p class="vacio">Todavía no llegan comentarios aquí: la lectura de comentarios de GoHighLevel y Meta es la próxima entrega. Responder siempre pedirá tu aprobación.</p>'));
+    ${c.estado === 'aprobada' ? `<div class="muted peq" style="margin-top:6px">Respuesta aprobada: «${h(c.respuesta)}». La laptop la envía en unos minutos y te avisa.</div>` :
+      c.estado === 'enviada' ? `<div class="peq ok" style="margin-top:6px">✓ ${c.respuesta ? `Respuesta enviada: «${h(c.respuesta)}». ` : ''}${h(c.detalle_envio || '')}</div>` :
+      (c.estado === 'error' ? `<div class="peq warn" style="margin-top:6px">⚠ No se envió: ${h(c.detalle_envio || 'sin detalle')}</div>` : '') +
+      (!puede('aprobar', c.negocio) ? `<div class="muted peq" style="margin-top:6px">Responder es enviar: lo aprueba el administrador.</div>` : `<textarea rows="2" maxlength="2000" id="r-${h(c.id)}" style="margin-top:8px">${h(c.respuesta || c.respuesta_sugerida || '')}</textarea>
+      <div class="fila" style="margin-top:6px"><button class="ghost" data-ign="${h(c.id)}">Ignorar</button><button class="btn" data-resp="${h(c.id)}">${c.estado === 'error' ? 'Aprobar de nuevo' : 'Aprobar respuesta'}</button></div>`)}</div>`).join('')
+    || '<p class="vacio">No hay comentarios nuevos. Llegan solos del Instagram de cada negocio que tiene su app de Meta conectada; responder siempre pide tu aprobación.</p>'));
   activarResolver(vBandeja);
   activarDecisiones();
+  // 2.0.40 (arreglo 7): aprobar es el sí para ENVIAR esa respuesta (no se pide otra vez). Se comprueba que quedó.
   document.querySelectorAll('[data-resp]').forEach(b => b.onclick = async () => {
     const t = document.getElementById('r-' + b.dataset.resp).value.trim(); if (!t) return toast('Escribe la respuesta.');
+    if (t.length > 2000) return toast('La respuesta es muy larga: máximo 2.000 caracteres.');
     if (!confirm('¿Apruebas enviar esta respuesta?')) return;
-    await sb.from('comentarios').update({ respuesta: t, estado: 'aprobada', decidido: new Date().toISOString() }).eq('id', b.dataset.resp); vBandeja();
+    if (b.disabled) return; b.disabled = true;
+    const { data, error } = await sb.from('comentarios').update({ respuesta: t, estado: 'aprobada', decidido: new Date().toISOString(), decidido_por: S.usuario.id })
+      .eq('id', b.dataset.resp).in('estado', ['nuevo', 'error']).select('id');
+    if (error) { b.disabled = false; return toast(errorNube(error)); }
+    toast(data && data.length ? 'Aprobada: la laptop la envía en unos minutos y te avisa.' : 'Ese comentario ya tenía una decisión.'); vBandeja();
   });
   document.querySelectorAll('[data-ign]').forEach(b => b.onclick = async () => {
-    await sb.from('comentarios').update({ estado: 'ignorada', decidido: new Date().toISOString() }).eq('id', b.dataset.ign); vBandeja();
+    if (b.disabled) return; b.disabled = true;
+    const { data, error } = await sb.from('comentarios').update({ estado: 'ignorada', decidido: new Date().toISOString(), decidido_por: S.usuario.id })
+      .eq('id', b.dataset.ign).in('estado', ['nuevo', 'error']).select('id');
+    if (error) { b.disabled = false; return toast(errorNube(error)); }
+    toast(data && data.length ? 'Ignorado: no se responde.' : 'Ese comentario ya tenía una decisión.'); vBandeja();
   });
 }
 
@@ -822,9 +1167,9 @@ async function subirMaterial(archivo, nombre, nota, negocio) {
   const ruta = `${negocio}/${new Date().toISOString().slice(0, 10)}/${crypto.randomUUID()}-${limpio}`;
   toast('Subiendo ' + nombre + '…');
   const up = await sb.storage.from('material').upload(ruta, archivo, { contentType: archivo.type || 'application/octet-stream' });
-  if (up.error) { toast('No se subió: ' + up.error.message); return false; }
+  if (up.error) { toast('No se subió ' + nombre + ': ' + errorNube(up.error)); return false; }
   const { error } = await sb.from('capturas').insert({ negocio, ruta, nombre, tipo: archivo.type || null, nota: nota || null, creado_por: S.usuario.id });
-  if (error) { toast('No se registró: ' + error.message); return false; }
+  if (error) { toast('No se registró ' + nombre + ': ' + errorNube(error)); return false; }
   toast('Listo, ya está: ' + nombre + ' entra al plan de ' + nombreNegocio(negocio) + '.'); return true;
 }
 
@@ -836,7 +1181,7 @@ async function notaDeVoz(btn, listo) {
     rec.ondataavailable = e => trozos.push(e.data);
     rec.onstop = () => { flujo.getTracks().forEach(t => t.stop()); btn._rec = null; btn.textContent = '🎙 Nota de voz'; btn.classList.remove('on'); listo(new Blob(trozos, { type: rec.mimeType || 'audio/webm' })); };
     rec.start(); btn._rec = rec; btn.textContent = '■ Detener y enviar'; btn.classList.add('on');
-  } catch (e) { toast('Sin acceso al micrófono: ' + e.message); }
+  } catch (e) { toast('Sin acceso al micrófono: ' + errorMicrofono(e)); }
 }
 
 // ---------- Dictado ----------
@@ -879,7 +1224,7 @@ async function dictar(caja, btn) {
     const rec = new R(); rec.lang = 'es-MX'; rec.interimResults = false;
     btn.classList.add('on'); rec.onresult = e => poner(e.results[0][0].transcript);
     rec.onend = () => btn.classList.remove('on'); rec.start();
-  } catch (e) { btn.classList.remove('on'); toast('No se pudo dictar: ' + (e.message || e)); }
+  } catch (e) { btn.classList.remove('on'); toast('No se pudo dictar: ' + errorMicrofono(e)); }
 }
 
 // ---------- Ajustes ----------
@@ -894,19 +1239,24 @@ function usoPorOrden(u) {
     '<div class="muted" style="margin-top:4px">Es lo que Alción lee de tu plan de Claude en cada orden. Menos es mejor, con la misma calidad.</div>';
 }
 function vAjustes() {
-  $('#vista').innerHTML = `<h2>Correcciones y cambios de la app</h2><div class="card">
+  // 2.0.40 (5.3): Plataforma vive en Ajustes, como en la computadora (solo fundadores); la barra queda con los mismos nombres
+  $('#vista').innerHTML = `${S.yo.rol === 'fundador' ? `<h2>Plataforma</h2><div class="card"><p class="peq muted" style="margin-top:0">Maya, la constructora: su chat, las cuentas y las correcciones de toda la plataforma. Solo para fundadores.</p>
+      <div class="fila"><button class="btn" id="a-plataforma">✧ Abrir Plataforma</button></div></div>` : ''}
+    <h2>Correcciones y cambios de la app</h2><div class="card">
       <p class="peq muted" style="margin-top:0">Ideas, cambios o errores de esta app o de CGE (no de un cliente). Llegan directo al constructor, que las aprueba y las convierte en una versión nueva. Aquí ves en qué va cada una.</p>
       <div class="orden"><textarea id="m-texto" rows="3" placeholder="Ej.: quiero crear un cliente nuevo hablando"></textarea><button class="mic" id="m-mic" aria-label="Dictar">🎙</button></div>
       <input type="file" id="m-foto" accept="image/*" multiple hidden><div id="m-fotos" class="m-fotos"></div>
       <div class="fila" style="margin-top:8px"><button class="ghost" id="m-adjuntar">📷 Adjuntar captura</button><button class="btn" id="m-enviar">Enviar al buzón</button></div>
       <div id="m-lista" style="margin-top:10px"><span class="muted peq">Cargando…</span></div></div>
     ${esAdmin() ? `<h2>Usuarios</h2><div class="card"><p class="peq muted" style="margin-top:0">Invita a tu equipo (por ejemplo, tu Community Manager), elige qué negocios ve y qué puede hacer. Quién pidió, quién vio y quién aprobó queda registrado.</p>
-      ${S.yo.legado ? '<p class="peq warn">Falta activar los usuarios en la nube (migración 2.0.13). Cuando esté, este botón funciona.</p>' : ''}
+      ${S.yo.legado ? '<p class="peq warn">Falta actualizar la nube para usar usuarios: avísale al administrador. Cuando esté, este botón funciona.</p>' : ''}
       <div class="fila"><button class="btn" id="a-usuarios"${S.yo.legado ? ' disabled' : ''}>Usuarios y permisos</button></div></div>` : ''}
     ${esAdmin() ? `<h2>Uso de Alción por orden</h2><div class="card peq" id="a-uso">${usoPorOrden((S.equipo && S.equipo.uso || {}).por_orden)}</div>` : ''}
     ${esAdmin() ? `<h2>Presupuesto de investigación</h2><div class="card" id="a-presupuesto"><span class="muted peq">Cargando…</span></div>` : ''}
     <h2>Recorridos</h2><div class="card"><p class="peq muted" style="margin-top:0">Te muestro la app paso a paso: toca aquí, mira allá.</p>
       <div class="fila"><button class="ghost" id="g-ver">Recorrido completo</button><button class="ghost" id="g-nov">Novedades de esta versión</button><a class="ghost" href="instalacion.html" target="_blank" rel="noopener" style="display:inline-block;text-decoration:none;text-align:center">Guía de instalación</a></div></div>
+    <h2>Apariencia</h2><div class="card"><label for="a-tema" class="peq muted">Tema (como en la computadora)</label>
+      <select id="a-tema" style="margin-top:6px"><option value="sistema">Del sistema</option><option value="claro">Claro</option><option value="oscuro">Oscuro</option></select></div>
     <h2>Cuenta</h2><div class="card"><div class="peq muted">Sesión: ${h(S.usuario.email)}</div>
     <input id="a-clave" type="password" placeholder="Contraseña nueva (mínimo 10 caracteres)" style="margin-top:10px">
     <div class="fila" style="margin-top:8px"><button class="btn" id="a-cambiar">Cambiar contraseña</button></div></div>
@@ -917,9 +1267,11 @@ function vAjustes() {
       <p style="margin-bottom:0">Las órdenes grandes (videos, carruseles) se ponen <b>en cola por prioridad</b>: primero lo que vence antes y el negocio con menos publicaciones programadas. Si tu sesión de 5 horas de Claude va alta, Alción espera a que se renueve. «Hacer ahora» la adelanta.</p>
       <p class="peq" style="margin-bottom:0"><b>Cómo leer Hoy (2.0.21):</b> ${INFO_BARRA} Lo aprobado que espera turno no te pide nada: vive en Órdenes con su rótulo «Aprobado · en cola · sigue a las…». Lo pospuesto vuelve solo el día que dijiste.</p></div>
     <p class="muted peq">Nada se publica, gasta ni envía sin tu sí. Las claves de las herramientas viven solo en la laptop.</p>`;
+  const apl = $('#a-plataforma'); if (apl) apl.onclick = () => mostrar('plataforma');
+  const ate = $('#a-tema'); ate.value = Tema.elegido(); ate.onchange = e => Tema.poner(e.target.value);   // 2.0.40 (5.3)
   $('#a-cambiar').onclick = async () => {
     const c = $('#a-clave').value; if (c.length < 10) return toast('Mínimo 10 caracteres.');
-    const { error } = await sb.auth.updateUser({ password: c }); toast(error ? error.message : 'Contraseña cambiada.'); $('#a-clave').value = '';
+    const { error } = await sb.auth.updateUser({ password: c }); toast(error ? errorNube(error) : 'Contraseña cambiada.'); $('#a-clave').value = '';
   };
   $('#a-sonido').onclick = e => { Sonidos.poner(!Sonidos.activo()); e.target.textContent = 'Sonidos: ' + (Sonidos.activo() ? 'sí' : 'no'); };
   $('#a-avisos').onclick = () => avisar('CGE', `Así te llegarán los avisos de Alción (${new Date().toLocaleTimeString()}).`);
@@ -947,7 +1299,7 @@ function vAjustes() {
       if (error) throw error;
       $('#m-texto').value = ''; S.mFotos = []; pintarFotos();
       toast('Enviada al buzón de mejoras' + (rutas.length ? ` con ${rutas.length} captura(s)` : '') + '. Te aviso cuando esté en una versión.'); listaMejoras();
-    } catch (e) { toast('No se pudo enviar: ' + (e.message || e)); }
+    } catch (e) { toast('No se pudo enviar: ' + errorNube(e)); }
     finally { b.disabled = false; b.textContent = 'Enviar al buzón'; }
   };
   listaMejoras();
@@ -968,7 +1320,7 @@ function pintarMedicion(md) {
   x += `<h2>Escalera de niveles</h2><div class="card" id="m-escalera">${(md.escalera || []).map(s => `<details class="esc"><summary><span class="esc-n">${s.nivel || '–'}</span> ${h(s.linea)}</summary>
     ${(s.camino || []).length ? s.camino.slice().reverse().map(c => `<div class="ag-i"><b>Nivel ${c.nivel}</b> · ${h(c.fecha)} · ${h(c.red || '')}<div class="peq">${c.enlace ? `<a href="${h(c.enlace)}" target="_blank">${h(c.texto)}</a>` : h(c.texto)}</div><div class="muted peq">Subió por: ${h(c.por_que || '')} · puntaje ${val(c.puntaje)}</div></div>`).join('') : '<div class="muted peq">Todavía sin camino.</div>'}
     ${(s.intentos || []).map(i => `<div class="muted peq">↺ ${h(i.fecha)}: ${h(i.resultado)}</div>`).join('')}</details>`).join('')}
-    <details class="peq" style="margin-top:6px"><summary class="muted">Cómo se sube</summary><p class="muted" style="margin:6px 0">Nivel 1: la mejor de su formato en 30 días. Alción crea una tanda de 3 o 4 piezas inspiradas en ella, cambiando una sola cosa. A los 7 a 10 días, si la mejor de la tanda supera al récord, se sube; si no, se prueba otro ángulo y no se baja. ${h(md.puntaje || '')}</p></details></div>`;
+    <details class="peq" style="margin-top:6px"><summary class="muted">Cómo se sube</summary><p class="muted" style="margin:6px 0">${h(md.escalera_regla || 'Nivel 1: la mejor de su formato en 30 días. Alción crea una tanda de 3 o 4 piezas inspiradas en ella, cambiando una sola cosa. A los 7 a 10 días, si la mejor de la tanda supera al récord, se sube; si no, se prueba otro ángulo y no se baja.')} ${h(md.puntaje || '')}</p></details></div>`;
   const b = md.barra || { lineas: [] };
   x += `<h2>Barra de crecimiento</h2><div class="card" id="m-barra"><p class="peq" style="margin:0 0 6px"><b class="ok">${b.arriba || 0} ↑</b> · <b class="bad">${b.abajo || 0} ↓</b> · ${h(b.texto || '')}</p>
     ${(b.lineas || []).map(l => `<div class="ag-i peq"><b class="${l.flecha === '↑' ? 'ok' : l.flecha === '↓' ? 'bad' : 'muted'}">${l.flecha}</b> ${h(NF[l.formato] || l.formato)} · ${h(l.nombre)}: <b>${val(l.actual)}</b> <span class="muted">(antes ${val(l.anterior)}${l.cambio_pct != null ? `, ${l.cambio_pct > 0 ? '+' : ''}${val(l.cambio_pct)} %` : ''}${l.nota ? ' · ' + h(l.nota) : ''})</span></div>`).join('') || '<div class="muted peq">Sin dos meses de datos todavía.</div>'}</div>`;
@@ -1000,17 +1352,29 @@ async function pintarPresupuesto() {
 
 // ---------- 2.0.13: Ajustes → Usuarios (invitar, ver estado, cambiar permisos, quitar acceso) ----------
 const WEB = 'https://rccarrillo75-bit.github.io/alcion-cge/';
+const DESCARGAS = WEB + 'descargas.html';   // 2.0.40 (punto 12): la página fija con la última versión de cada app
+// 2.0.40 (6.2): la misma línea que la computadora (preparar.resumen_equipo): «Computadora de Luis: 6 de 8 listos; falta Meta».
+function resumenEquipo(f) {
+  const r = (f && f.preparacion) || {}, quien = r.persona || f.nombre || f.id || 'esta computadora';
+  const n = f.id === 'laptop' && !r.persona ? 'La computadora de siempre' : 'Computadora de ' + quien;
+  if (!r.total) return n + ': todavía no se revisó con «Preparar este equipo».';
+  const fa = r.falta || [];
+  if (!fa.length) return `${n}: lista (${r.listos} de ${r.total}).`;
+  return `${n}: ${r.listos} de ${r.total} listos; falta ${fa.slice(0, 4).join(', ')}${fa.length > 4 ? '…' : ''}.`;
+}
 async function vUsuarios() {
   const m = $('#vista');
   if (!esAdmin() || S.yo.legado) { m.innerHTML = '<p class="vacio">Solo el administrador de la cuenta gestiona usuarios.</p>'; return; }
   m.innerHTML = '<p class="vacio">Cargando usuarios…</p>';
-  const [mi, inv, mn, cu, au, vie] = await Promise.all([
+  const [mi, inv, mn, cu, au, vie, eq] = await Promise.all([
     sb.from('miembros').select('id,user_id,correo,rol,estado,cuenta,creado').eq('cuenta', S.yo.cuenta).order('creado'),
     sb.from('invitaciones').select('*').eq('cuenta', S.yo.cuenta).is('usada', null).is('anulada', null).order('creada', { ascending: false }),
     sb.from('miembro_negocios').select('*'),
     sb.from('cuentas').select('*').eq('id', S.yo.cuenta).maybeSingle(),
     sb.from('auditoria').select('*').eq('cuenta', S.yo.cuenta).order('cuando', { ascending: false }).limit(20),
-    sb.from('invitaciones').select('*').eq('cuenta', S.yo.cuenta).is('usada', null).order('creada', { ascending: false }).limit(30)]);
+    sb.from('invitaciones').select('*').eq('cuenta', S.yo.cuenta).is('usada', null).order('creada', { ascending: false }).limit(30),
+    sb.from('equipos').select('*').eq('cuenta', S.yo.cuenta).order('ultima_senal', { ascending: false })]);
+  const equipos = eq.data || [], prendida = q => q.ultima_senal && Date.now() - new Date(q.ultima_senal) < 15 * 60 * 1000;
   const cuenta = cu.data || {};
   const gente = (mi.data || []).filter(x => x.rol !== 'taller');
   const pend = (inv.data || []).filter(i => new Date(i.vence) > new Date());
@@ -1036,6 +1400,8 @@ async function vUsuarios() {
     ${vencidas.length ? `<h2>Invitaciones vencidas o anuladas</h2>${vencidas.map(i => `<div class="card"><div class="tit">${h(i.correo)}</div>
       <div class="peq muted">${h(NOMBRE_ROL[i.rol] || i.rol)} · ${i.anulada ? 'anulada' : 'venció'} el ${new Date(i.anulada || i.vence).toLocaleDateString('es', { day: 'numeric', month: 'short' })}${i.rol === 'colaborador' ? ' · ' + h((i.negocios || []).map(nombreNegocio).join(', ')) : ''}</div>
       <div class="fila" style="margin-top:8px"><button class="btn" data-i-reinvitar="${i.id}">Volver a invitar (código nuevo)</button></div></div>`).join('')}` : ''}
+    ${equipos.length ? `<h2>Computadoras</h2><div class="card" id="u-equipos">${equipos.map(q => `<div class="peq" style="padding:6px 0;border-bottom:1px solid var(--line)"><b>${h(resumenEquipo(q))}</b>
+      <div class="muted">${h(q.nombre || q.id)}${q.version ? ' · versión ' + h(q.version) : ''} · ${prendida(q) ? 'prendida ahora' : 'última señal ' + h(new Date(q.ultima_senal).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</div></div>`).join('')}</div>` : ''}
     <h2>Quién hizo qué</h2><div class="card">${(au.data || []).map(a => `<div class="peq" style="padding:5px 0;border-bottom:1px solid var(--line)">${h(a.quien_correo || 'la laptop')} ${h(a.que)}${a.sobre ? ' · ' + h(a.sobre.includes('@') ? a.sobre : nombreNegocio(a.sobre)) : ''}${a.detalle && a.detalle.titulo ? ` «${h(a.detalle.titulo.slice(0, 70))}»` : ''}<div class="muted">${hace(a.cuando)}</div></div>`).join('') || '<span class="muted peq">Sin movimientos todavía.</span>'}</div>
     <div class="fila" style="margin-top:12px"><button class="ghost" id="u-volver">← Ajustes</button></div>`;
   $('#u-volver').onclick = () => mostrar('ajustes');
@@ -1046,20 +1412,20 @@ async function vUsuarios() {
   });
   document.querySelectorAll('[data-u-quitar]').forEach(b => b.onclick = async () => {
     if (!confirm('¿Quitarle el acceso? Deja de ver todo al instante. Lo que hizo queda en el historial.')) return;
-    const { error } = await sb.rpc('quitar_acceso', { p_miembro: b.dataset.uQuitar }); toast(error ? error.message : 'Acceso quitado.'); vUsuarios();
+    const { error } = await sb.rpc('quitar_acceso', { p_miembro: b.dataset.uQuitar }); toast(error ? errorNube(error) : 'Acceso quitado.'); vUsuarios();
   });
   document.querySelectorAll('[data-u-devolver]').forEach(b => b.onclick = async () => {
     const { error } = await sb.rpc('devolver_acceso', { p_miembro: b.dataset.uDevolver });
-    toast(error ? error.message : 'Acceso devuelto. Revisa sus negocios y permisos con «Cambiar permisos».'); vUsuarios();
+    toast(error ? errorNube(error) : 'Acceso devuelto. Revisa sus negocios y permisos con «Cambiar permisos».'); vUsuarios();
   });
   document.querySelectorAll('[data-i-anular]').forEach(b => b.onclick = async () => {
     if (!confirm('¿Anular la invitación? El código deja de servir.')) return;
-    const { error } = await sb.rpc('anular_invitacion', { p_id: b.dataset.iAnular }); toast(error ? error.message : 'Invitación anulada.'); vUsuarios();
+    const { error } = await sb.rpc('anular_invitacion', { p_id: b.dataset.iAnular }); toast(error ? errorNube(error) : 'Invitación anulada.'); vUsuarios();
   });
   document.querySelectorAll('[data-i-reinvitar]').forEach(b => b.onclick = async () => {
     const i = vencidas.find(x => x.id === b.dataset.iReinvitar); b.disabled = true;
     const { data, error } = await sb.rpc('invitar', { p_correo: i.correo, p_cuenta: S.yo.cuenta, p_rol: i.rol, p_negocios: i.negocios || [], p_permisos: i.permisos || [] });
-    b.disabled = false; if (error) return toast(error.message);
+    b.disabled = false; if (error) return toast(errorNube(error));
     if (data && data.ya_tenia_usuario) { toast(`${i.correo} ya tenía acceso a Alción: quedó agregado a tu cuenta.`); return vUsuarios(); }
     compartirInvitacion(cuenta, i.correo, data.codigo, i.rol); vUsuarios();
   });
@@ -1092,12 +1458,12 @@ function formularioUsuario(cuenta, editar) {
       const b = $('#u-ok'); b.disabled = true;
       if (editar) {
         const { error } = await sb.rpc('cambiar_acceso', { p_miembro: A.miembro, p_rol: A.rol, p_negocios: A.rol === 'colaborador' ? A.negocios : [], p_permisos: A.rol === 'colaborador' ? A.permisos : [] });
-        b.disabled = false; if (error) return toast(error.message);
+        b.disabled = false; if (error) return toast(errorNube(error));
         d.close(); toast('Permisos guardados. Se aplican al instante.'); return vUsuarios();
       }
       const { data, error } = await sb.rpc('invitar', { p_correo: A.correo, p_cuenta: S.yo.cuenta, p_rol: A.rol,
         p_negocios: A.rol === 'colaborador' ? A.negocios : [], p_permisos: A.rol === 'colaborador' ? A.permisos : [] });
-      b.disabled = false; if (error) return toast(error.message);
+      b.disabled = false; if (error) return toast(errorNube(error));
       d.close(); vUsuarios();
       if (data.ya_tenia_usuario) toast(`${A.correo} ya tenía acceso a Alción: quedó agregado a tu cuenta.`);
       else compartirInvitacion(cuenta, A.correo, data.codigo, A.rol);
@@ -1110,8 +1476,9 @@ function formularioUsuario(cuenta, editar) {
 async function compartirInvitacion(cuenta, correo, codigo, rol) {
   const texto = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`
     + `CÓMO TENER LA APP\n`
+    + `Todo está aquí, siempre en su última versión: ${DESCARGAS}\n`
     + `• iPhone: abre ${WEB} en Safari, toca Compartir (el cuadrito con la flecha) → «Añadir a pantalla de inicio» → Añadir.\n`
-    + `• Android: te mando aparte el archivo Alcion-CGE.apk; ábrelo, toca Instalar y, si te pregunta por «apps desconocidas», dale permiso solo a esa vez.\n`
+    + `• Android: toca «Descargar Alción para Android», abre el archivo y toca Instalar; si te pregunta por «apps desconocidas», dale permiso solo a esa vez.\n`
     + `• Computadora: abre ${WEB} en el navegador; no hay que instalar nada.\n\n`
     + `CÓMO ENTRAR\n1) Abre la app y toca «Tengo invitación».\n`
     + `2) Escribe este mismo correo: ${correo}, este código: ${codigo} y una contraseña nueva.\n`
@@ -1136,7 +1503,7 @@ async function vPlataforma() {
   if (S.yo.rol !== 'fundador') { m.innerHTML = '<p class="vacio">Solo para fundadores.</p>'; return; }
   m.innerHTML = '<p class="vacio">Cargando la plataforma…</p>';
   const [pl, me] = await Promise.all([sb.rpc('plataforma'), sb.from('mejoras').select('*').order('creada', { ascending: false }).limit(60)]);
-  if (pl.error || !pl.data) { m.innerHTML = `<p class="vacio">No se pudo leer la plataforma${pl.error ? ': ' + h(pl.error.message) : ''}. Vuelve a abrir la pestaña.</p>`; return; }
+  if (pl.error || !pl.data) { m.innerHTML = `<p class="vacio">No se pudo leer la plataforma${pl.error ? ': ' + h(errorNube(pl.error)) : ''}. Vuelve a abrirla desde Ajustes.</p>`; return; }
   const cuentas = pl.data.cuentas || [], nombre = id => (cuentas.find(c => c.id === id) || {}).nombre || '—';
   const abiertas = (me.data || []).filter(x => !['hecha', 'descartada'].includes(x.estado)), hechas = (me.data || []).filter(x => ['hecha', 'descartada'].includes(x.estado));
   const fila = x => `<div class="mejora"><span class="chip ${x.estado === 'hecha' ? 'ok' : x.prioridad === 'urgente' ? 'bad' : ''}">${x.prioridad === 'urgente' && x.estado !== 'hecha' ? '⚡ ' : ''}${h(ESTADO_MEJORA[x.estado] || x.estado)}${x.version ? ' · ' + h(x.version) : ''}</span>
@@ -1144,24 +1511,25 @@ async function vPlataforma() {
     ${x.respuesta ? `<div class="peq muted">${mdLigero(x.respuesta.slice(0, 500))}</div>` : ''}
     ${!['hecha', 'descartada'].includes(x.estado) ? `<div class="fila" style="margin-top:6px"><button class="ghost" data-descartar="${x.id}">No se hará</button><button class="btn" data-resolver="${x.id}">${x.resolver_pedido ? 'Pedido ✓ · otra vez' : 'Resolver ya'}</button></div>` : ''}</div>`;
   const fd = await chatFundadores();
-  m.innerHTML = `<h2>Plataforma</h2>${fd}<p class="peq muted">Fundadores: ${h((pl.data.fundadores || []).join(', '))} (máximo 3).</p>
+  m.innerHTML = `<div class="fila"><button class="ghost" id="pl-volver">← Ajustes</button></div><h2>Plataforma</h2>${fd}<p class="peq muted">Fundadores: ${h((pl.data.fundadores || []).join(', '))} (máximo 3).</p>
     ${cuentas.map(c => `<div class="card"><div class="tit">${h(c.nombre)} <span class="chip ${c.estado === 'activa' ? 'ok' : 'warn'}">${h(c.estado)}</span></div>
       <div class="peq muted">${h(c.tipo)} · plan ${h(c.plan)} · ${c.miembros + c.invitaciones} de ${c.asientos} asientos (${c.invitaciones} invitaciones) · ${c.negocios} negocios</div>
       <div class="peq">${c.correcciones_abiertas} correcciones abiertas</div></div>`).join('')}
     <h2>Correcciones de todas las cuentas</h2><div class="card">${abiertas.map(fila).join('') || '<span class="muted peq">Nada pendiente.</span>'}
       ${hechas.length ? `<details class="plegado"><summary>Hechas (${hechas.length})</summary>${hechas.map(fila).join('')}</details>` : ''}</div>
     <p class="peq muted">Pagos y suscripciones irán en una web aparte; la estructura (plan, asientos, estado) ya está lista.</p>`;
+  $('#pl-volver').onclick = () => mostrar('ajustes');
   activarResolver(vPlataforma);
   activarChatFundadores(vPlataforma);
 }
 // ---------- 2.0.35: Maya (chat interno oculto; solo fundadores) ----------
 async function chatFundadores() {
   const { data, error } = await sb.from('fundadora').select('*').order('creada', { ascending: false }).limit(40);
-  if (error) return `<div class="card fd"><div class="tit">✦ Maya · la constructora</div><p class="peq muted">Falta activar el chat en la nube (migración cge_235 en Supabase).</p></div>`;
+  if (error) return `<div class="card fd"><div class="tit">✦ Maya · la constructora</div><p class="peq muted">Falta actualizar la nube para el chat de Maya: avísale al administrador.</p></div>`;
   escucharFundadora();
   const estado = x => x.estado === 'en_curso' ? ' · trabajando…' : x.estado === 'nueva' ? ' · en espera' : x.estado === 'error' ? ' · no se pudo' : '';
   const accion = x => !(x.accion && x.accion.tipo === 'publicar') ? '' : x.decision
-    ? `<div class="peq">${x.decision === 'si' ? (x.ejecutada ? '✓ Aprobada · publicando o publicada' : '✓ Aprobada · empieza en un momento') : '✗ No por ahora'}</div>`
+    ? `<div class="peq">${x.decision === 'si' ? estadoPublicacion(x) : '✗ No por ahora'}</div>`
     : `<div class="fila" style="margin-top:6px"><button class="ghost" data-fd-no="${x.id}">No por ahora</button><button class="btn" data-fd-si="${x.id}">Sí, publícala ${h(x.accion.version)}</button></div>`;
   const burb = x => `<div class="fd-msg fd-${h(x.rol)}"><div class="peq muted">${h(x.autor_nombre || x.rol)} · ${hace(x.creada)}${estado(x)}</div>
     <div>${mdLigero(String(x.texto).slice(0, 4000))}</div>${x.paso && x.estado === 'en_curso' ? `<div class="peq muted">${h(x.paso)}</div>` : ''}${accion(x)}</div>`;
@@ -1181,20 +1549,20 @@ function activarChatFundadores(despues) {
     b.disabled = true;
     const { error } = await sb.from('fundadora').insert({ rol: 'fundador', texto: t, estado: 'nueva', autor: S.usuario.id, autor_nombre: (S.usuario.email || 'Fundador').split('@')[0] });
     b.disabled = false;
-    if (error) return toast('No se pudo: ' + error.message);
+    if (error) return toast('No se pudo: ' + errorNube(error));
     $('#fd-texto').value = ''; toast('Enviado: Maya lo toma en la laptop.'); despues && despues();
   };
   const c = $('#fd-cerrar');
   if (c) c.onclick = async () => {
     if (!confirm('Se guarda un resumen y la conversación se borra para siempre. ¿Cerrar el tema?')) return;
     const { error } = await sb.from('fundadora').insert({ rol: 'fundador', texto: 'Cerrar este tema', estado: 'nueva', accion: { tipo: 'cerrar' }, autor: S.usuario.id, autor_nombre: (S.usuario.email || 'Fundador').split('@')[0] });
-    toast(error ? 'No se pudo: ' + error.message : 'Maya guarda el resumen y borra la conversación.'); despues && despues();
+    toast(error ? 'No se pudo: ' + errorNube(error) : 'Maya guarda el resumen y borra la conversación.'); despues && despues();
   };
   document.querySelectorAll('[data-fd-si],[data-fd-no]').forEach(x => x.onclick = async () => {
     const si = !!x.dataset.fdSi, id = x.dataset.fdSi || x.dataset.fdNo;
     if (si && !confirm('¿Publicar esta versión en la computadora, el teléfono y la web?')) return;
     const { error } = await sb.from('fundadora').update({ decision: si ? 'si' : 'no', decidida_por: S.usuario.id, decidida: new Date().toISOString() }).eq('id', id);
-    toast(error ? 'No se pudo: ' + error.message : si ? 'Listo: Alción la publica ahora.' : 'Anotado: no se publica.'); despues && despues();
+    toast(error ? 'No se pudo: ' + errorNube(error) : si ? 'Listo: Alción la publica ahora.' : 'Anotado: no se publica.'); despues && despues();
   });
   const l = $('#fd-lista'); if (l) l.scrollTop = l.scrollHeight;
 }
@@ -1211,13 +1579,13 @@ function activarResolver(despues) {
   document.querySelectorAll('[data-resolver]').forEach(b => b.onclick = async () => {
     b.disabled = true;
     const { error } = await sb.rpc('pedir_resolver', { p_id: b.dataset.resolver, p_prioridad: 'urgente' });
-    toast(error ? 'No se pudo: ' + error.message : 'Pedido: Alción lo revisa ya y, si es del programa, va primero al constructor.');
+    toast(error ? 'No se pudo: ' + errorNube(error) : 'Pedido: Alción lo revisa ya y, si es del programa, va primero al constructor.');
     despues && despues();
   });
   document.querySelectorAll('[data-descartar]').forEach(b => b.onclick = async () => {
     if (!confirm('¿Marcar que no se hará?')) return;
     const { error } = await sb.rpc('descartar_mejora', { p_id: b.dataset.descartar });
-    toast(error ? 'No se pudo: ' + error.message : 'Marcada como «no se hará».');
+    toast(error ? 'No se pudo: ' + errorNube(error) : 'Marcada como «no se hará».');
     despues && despues();
   });
 }
@@ -1310,6 +1678,9 @@ function yaAvisado(k) {                     // 2.0.31: un mismo aviso suena una 
   v.push([k, Date.now()]); localStorage.setItem('avisados', JSON.stringify(v.slice(-300))); return false;
 }
 function textoPermiso(a) { return `¿Apruebas esto? ${a.que_hace || a.titulo}${a.categoria ? ` (es: ${a.categoria})` : ''}`; }
+// 2.0.40 (punto 4 · buzón 13a33efd): una entrega con los mismos archivos que ya viste no vuelve a avisar; la tarjeta
+// dice «sin cambios desde el …» (la computadora compara la huella de cada archivo).
+function sinCambios(r) { const a = (Array.isArray(r && r.archivos) ? r.archivos : []).filter(x => x && x.subido); return a.length > 0 && a.every(x => x.igual_desde); }
 function textoResultado(r) { return `Mira «${r.titulo}»${r.tipo ? ` (${r.tipo})` : ''} y di Me gusta, Cambiar o No. No se publica sin tu sí aparte.`; }
 function avisar(titulo, cuerpo, clave, destino) {
   if (yaAvisado(titulo + '|' + cuerpo)) return;
@@ -1341,13 +1712,14 @@ async function resaltar(d) {
         for (let p = el; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true;
         if (el.tagName === 'DETAILS') el.open = true;
         el.classList.add('resaltado'); setTimeout(() => el.classList.remove('resaltado'), 3500);
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' }); S.destino = null; return;
+        const turno = d.turno && el.querySelector(`[data-dest="t${CSS.escape(d.turno)}"]`);
+        (turno || el).scrollIntoView({ behavior: 'smooth', block: 'center' }); S.destino = null; return;
       }
       await new Promise(r => setTimeout(r, 200));
     }
     S.destino = null;
     const linea = await resumenDestino(d);
-    const v = $('#vista'); if (v) v.insertAdjacentHTML('afterbegin', `<div class="card listo-ya"><b>✔ Esto ya quedó listo</b>${linea ? `<div class="peq muted">${h(linea)}</div>` : ''}</div>`);
+    const v = $('#vista'); if (v) v.insertAdjacentHTML('afterbegin', `<div class="card listo-ya"><b>${ d.vista === 'ordenes' ? 'No pude abrir ese tema.' : 'Esta tarjeta ya no está pendiente.' }</b>${linea ? `<div class="peq muted">${h(linea)}</div>` : ''}</div>`);
   } finally { S.resaltando = false; }
 }
 async function resumenDestino(d) {
@@ -1360,6 +1732,54 @@ async function resumenDestino(d) {
     return `«${(data.titulo || data.que_hace || data.texto || '').slice(0, 90)}» · ${est}`;
   } catch (e) { return ''; }
 }
+// 2.0.40 (punto 13 · buzón c95ab915): el aviso se borra solo cuando la tarea que pedía ya se hizo, la haga quien la
+// haga (aquí, en la computadora o en otro teléfono). Se revisan los avisos que siguen en la barra del teléfono: los de
+// Firebase traen de etiqueta el id de su destino (nube.avisar_telefono) y los de la app lo llevan en extra.destino.
+const PENDIENTE_AVISO = { a: ['aprobaciones', 'esperando'], r: ['resultados', 'por_aprobar'], p: ['propuestas', 'por_decidir'] };
+function claveAviso(n) {
+  let d = n && n.extra && n.extra.destino;
+  if (!d && n && n.data && n.data.destino) { try { d = JSON.parse(n.data.destino); } catch (e) { } }
+  const k = String((d && d.id) || (n && n.tag) || '');
+  // Revisión Codex (T9): cada tipo tiene su forma de id. Aprobaciones: 12 hex. Resultados: su uuid (aviso del
+  // teléfono) o su origen_id de 12 hex (aviso de la computadora). Propuestas: «negocio:mensaje:índice».
+  const forma = { a: /^([0-9a-f]{12}|[0-9a-f-]{36})$/i, r: /^([0-9a-f]{12}|[0-9a-f-]{36})$/i, p: /^[\w-]{1,120}:\d+:\d+$/ }[k[0]];
+  return PENDIENTE_AVISO[k[0]] && forma && forma.test(k.slice(1)) ? k : '';
+}
+async function avisosHechos(claves) {
+  const hechas = new Set(), por = {};
+  for (const k of claves) {
+    const col = k[0] === 'r' && k.length === 13 ? 'origen_id' : 'id';   // el aviso de la computadora trae origen_id
+    (por[k[0] + col] = por[k[0] + col] || { l: k[0], col, ids: [] }).ids.push(k.slice(1));
+  }
+  for (const { l, col, ids } of Object.values(por)) {
+    const [tabla, pendiente] = PENDIENTE_AVISO[l];
+    const { data, error } = await sb.from(tabla).select(col + ',estado').in(col, ids);
+    if (error) continue;                                  // sin respuesta de la nube no se borra nada
+    const vivos = new Set((data || []).filter(x => x.estado === pendiente).map(x => x[col]));
+    ids.filter(id => !vivos.has(id)).forEach(id => hechas.add(l + id));
+  }
+  return hechas;
+}
+let limpiandoAvisos = null, limpiarOtraVez = false;
+async function limpiarAvisos() {
+  if (!S.usuario) return;
+  if (limpiandoAvisos) { limpiarOtraVez = true; return limpiandoAvisos; }
+  limpiandoAvisos = (async () => {
+    for (const PL of [P.PushNotifications, P.LocalNotifications]) {
+      try {
+        if (!PL || !PL.getDeliveredNotifications || !PL.removeDeliveredNotifications) continue;
+        const { notifications = [] } = await PL.getDeliveredNotifications();
+        const claves = [...new Set(notifications.map(claveAviso).filter(Boolean))];
+        if (!claves.length) continue;
+        const hechas = await avisosHechos(claves);
+        const quitar = notifications.filter(n => hechas.has(claveAviso(n)));
+        if (quitar.length) await PL.removeDeliveredNotifications({ notifications: quitar });
+      } catch (e) { }
+    }
+  })();
+  try { await limpiandoAvisos; } finally { limpiandoAvisos = null; }
+  if (limpiarOtraVez) { limpiarOtraVez = false; return limpiarAvisos(); }
+}
 function quitarAviso(clave) {
   const id = AVISOS[clave]; if (!id) return; delete AVISOS[clave];
   try { if (P.LocalNotifications) P.LocalNotifications.cancel({ notifications: [{ id }] }); } catch (e) { }
@@ -1367,9 +1787,9 @@ function quitarAviso(clave) {
 function escucharCambios() {
   if (S.canal) return;
   S.canal = sb.channel('cge')
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'resultados' }, p => { avisar(`Valida una pieza · ${nombreNegocio(p.new.negocio)}`, textoResultado(p.new), 'r' + p.new.id, { vista: 'inicio', negocio: p.new.negocio, id: 'r' + p.new.id }); refrescar(); })
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'resultados' }, p => { if (p.new.estado !== 'por_aprobar') quitarAviso('r' + p.new.id); })
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'aprobaciones' }, p => { if (p.new.estado !== 'esperando') quitarAviso('a' + p.new.id); refrescar(); })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'resultados' }, p => { if (!sinCambios(p.new)) avisar(`Valida una pieza · ${nombreNegocio(p.new.negocio)}`, textoResultado(p.new), 'r' + p.new.id, { vista: 'inicio', negocio: p.new.negocio, id: 'r' + p.new.id }); refrescar(); })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'resultados' }, p => { if (p.new.estado !== 'por_aprobar') { quitarAviso('r' + p.new.id); limpiarAvisos(); } })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'aprobaciones' }, p => { if (p.new.estado !== 'esperando') { quitarAviso('a' + p.new.id); permisoTerminado(p.new.id); limpiarAvisos(); } refrescar(); })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'aprobaciones' }, p => { avisar(`Alción pide tu sí · ${nombreNegocio(p.new.negocio)}`, textoPermiso(p.new), 'a' + p.new.id, { vista: 'inicio', negocio: p.new.negocio, id: 'a' + p.new.id }); refrescar(); })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'altas' }, async p => {
       if (!['lista', 'error'].includes(p.new.estado)) return;
@@ -1378,9 +1798,10 @@ function escucharCambios() {
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'mejoras' }, p => { if (S.yo.rol === 'fundador' && p.new.prioridad === 'urgente' && p.old.prioridad !== 'urgente') avisar('Corrección urgente', p.new.texto.slice(0, 90)); if (p.new.estado === 'hecha') avisar('Mejora lista', `${p.new.texto.slice(0, 80)}${p.new.version ? ' · versión ' + p.new.version : ''}`); if (S.vista === 'ajustes') listaMejoras(); })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'propuestas' }, p => { avisar(`Nueva propuesta · ${nombreNegocio(p.new.negocio)}`, p.new.titulo, null, { vista: 'inicio', negocio: p.new.negocio, id: 'p' + p.new.id }); refrescar(); })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'propuestas' }, p => { if (p.new.estado !== 'por_decidir') limpiarAvisos(); })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'equipos' }, () => estadoLaptop())
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'ordenes' }, p => {
-      const dest = { vista: 'ordenes', negocio: p.new.negocio, id: 'o' + (p.new.hilo || p.new.id) };
+      const dest = { vista: 'ordenes', negocio: p.new.negocio, id: 'o' + (p.new.hilo || p.new.id), turno: p.new.id };
       if (p.new.origen !== 'revisor' && !esResolutor(p.new)) {
         if (p.new.estado === 'lista' && p.old.estado !== 'lista') avisar(`Listo · ${nombreNegocio(p.new.negocio)}`, p.new.titulo || tituloCorto(p.new.texto), null, dest);
         if (p.new.estado === 'error' && p.old.estado !== 'error') avisar(`No se pudo (Alción lo reintenta solo) · ${nombreNegocio(p.new.negocio)}`, p.new.titulo || tituloCorto(p.new.texto), null, dest);
@@ -1407,39 +1828,87 @@ async function revisarCompartido() {
   P.Compartido.addListener('compartido', d => abrirCompartir(d));
 }
 function abrirCompartir(d) {
-  const dlg = $('#d-compartir'); let elegido = S.negocio;
+  const dlg = $('#d-compartir'); let elegido = S.negocio, ocupado = false;
+  const subidos = new Set();   // 2.0.40: en un reintento no se sube dos veces lo que ya subió
   const que = [d.texto ? d.texto.slice(0, 200) : '', ...(d.archivos || []).map(a => a.nombre)].filter(Boolean).join(' · ');
   $('#c-que').textContent = que || 'Contenido compartido';
   $('#c-clientes').innerHTML = S.negocios.map(n => `<button class="ghost${n.id === elegido ? ' on' : ''}" data-cli="${h(n.id)}">${h(n.nombre)}</button>`).join('');
-  document.querySelectorAll('[data-cli]').forEach(b => b.onclick = () => { elegido = b.dataset.cli; document.querySelectorAll('[data-cli]').forEach(x => x.classList.toggle('on', x === b)); });
+  document.querySelectorAll('[data-cli]').forEach(b => b.onclick = () => { if (ocupado) return; elegido = b.dataset.cli; subidos.clear(); document.querySelectorAll('[data-cli]').forEach(x => x.classList.toggle('on', x === b)); });
   $('#c-nota').value = ''; $('#c-competidora').checked = false;
+  // 2.0.40 (arreglo 6): primero el permiso; después cada paso se comprueba y el aviso dice lo que de verdad pasó.
+  // Si algo no se subió, el diálogo queda abierto para reintentar (sin volver a subir lo que ya subió).
+  // Revisión Codex (T2): el cliente se fija al empezar y sus botones se apagan mientras sube; si no, tocar otro
+  // cliente a mitad de camino mandaba el resto de los archivos y la orden a ese otro cliente.
+  const apagar = v => { ocupado = v; $('#c-guardar').disabled = $('#c-analizar').disabled = v;
+                        document.querySelectorAll('[data-cli]').forEach(x => { x.disabled = v; }); };
   const guardar = async analizar => {
-    $('#c-guardar').disabled = $('#c-analizar').disabled = true;
+    if (ocupado) return;
+    const destino = elegido, cliente = nombreNegocio(destino);
+    if (!puede('subir', destino)) return toast(`Para guardar material necesitas el permiso «Subir material» en ${cliente}.`);
+    if (analizar && !puede('ordenar', destino)) return toast(`Para que Alción lo analice necesitas el permiso «Pedir cosas a Alción» en ${cliente}. Puedes guardarlo sin análisis.`);
+    apagar(true);
     try {
       const nota = ($('#c-nota').value.trim() + ($('#c-competidora').checked ? ' [COMPETIDOR]' : '')).trim();
       const notaCompleta = [d.texto, nota].filter(Boolean).join('\n\nNota: ');
       let ok = true;
       for (const a of d.archivos || []) {
+        if (subidos.has(a.ruta)) continue;
         const blob = await (await fetch(CAP.convertFileSrc(a.ruta))).blob();
-        ok = (await subirMaterial(new File([blob], a.nombre, { type: a.tipo || blob.type }), a.nombre, notaCompleta, elegido)) && ok;
+        if (await subirMaterial(new File([blob], a.nombre, { type: a.tipo || blob.type }), a.nombre, notaCompleta, destino)) subidos.add(a.ruta); else ok = false;
       }
-      if (d.texto && !(d.archivos || []).length) {
+      if (d.texto && !(d.archivos || []).length && !subidos.has('texto')) {
         const txt = new File([`Compartido desde el teléfono (${new Date().toLocaleString('es')})\n\n${d.texto}\n${nota ? '\nNota: ' + nota + '\n' : ''}`], 'compartido.txt', { type: 'text/plain' });
-        ok = await subirMaterial(txt, 'compartido-' + Date.now() + '.txt', notaCompleta, elegido);
+        if (await subirMaterial(txt, 'compartido-' + Date.now() + '.txt', notaCompleta, destino)) subidos.add('texto'); else ok = false;
       }
-      if (ok && analizar) {
-        await sb.from('ordenes').insert({ negocio: elegido, origen: 'texto', creado_por: S.usuario.id,
-          texto: `Te compartí desde el teléfono: ${que}${nota ? '. Nota: ' + nota : ''}. Está en la carpeta del cliente (MATERIAL-DESDE-TELEFONO). Analízalo para este negocio: qué es, por qué funciona (gancho, ritmo, formato, sonido) y cómo lo usaríamos con nuestra voz. Guárdalo como referencia.` });
+      if (!ok) return;   // subirMaterial ya dijo qué no se subió
+      if (analizar) {
+        const { data, error } = await sb.from('ordenes').insert({ negocio: destino, origen: 'texto', creado_por: S.usuario.id,
+          titulo: ('Analizar lo compartido: ' + (que || 'contenido')).slice(0, 120),
+          texto: `Te compartí desde el teléfono: ${que}${nota ? '. Nota: ' + nota : ''}. Está en la carpeta del cliente (MATERIAL-DESDE-TELEFONO). Analízalo para este negocio: qué es, por qué funciona (gancho, ritmo, formato, sonido) y cómo lo usaríamos con nuestra voz. Guárdalo como referencia.`.slice(0, 4000) }).select('id').single();
+        if (error || !data) { toast('Se guardó, pero el análisis no se pidió. ' + errorNube(error)); dlg.close(); return; }
       }
-      if (ok) toast(analizar ? 'Guardado: Alción lo analiza.' : 'Guardado en la carpeta del cliente.');
+      toast(analizar ? 'Guardado: Alción lo analiza. Lo ves en Órdenes.' : `Guardado en la carpeta de ${cliente}.`);
       dlg.close();
-    } catch (e) { toast('No se pudo guardar: ' + e.message); }
-    $('#c-guardar').disabled = $('#c-analizar').disabled = false;
+    } catch (e) { toast('No se pudo guardar: ' + errorNube(e)); }
+    finally { apagar(false); }
   };
   $('#c-guardar').onclick = () => guardar(false);
   $('#c-analizar').onclick = () => guardar(true);
   $('#c-cancelar').onclick = () => dlg.close();
   if (!dlg.open) dlg.showModal();
+}
+
+// ---------- 2.0.40 (sección 4, tiempo 2, punto 7): ¿la nube y esta app tienen la misma versión? ----------
+// La misma regla que nube.aviso_esquema en la computadora; cge_2040_lote1.sql (tiempo 2) deja la nube en esta versión.
+const ESQUEMA_ESPERADO = '2.0.40';
+function versionNum(v) { const p = String(v == null ? '' : v).trim().split('.').map(Number); return p.some(x => !Number.isInteger(x)) ? [0] : p; }
+function versionMenor(a, b) {
+  const x = versionNum(a), y = versionNum(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0; }
+  return false;
+}
+function avisoEsquema(fila, versionApp, esperado = ESQUEMA_ESPERADO) {
+  if (!fila) return `La nube es anterior a la ${esperado} y esta app la necesita. Falta actualizar la nube: hasta entonces, algunas funciones nuevas no van a andar.`;
+  const nube = String(fila.version || ''), minima = String(fila.app_minima || '');
+  if (minima && versionMenor(versionApp, minima)) return `Esta app es la ${versionApp} y la nube ya pide la ${minima} o más nueva. Actualízala antes de seguir: con una versión vieja, algunas cosas pueden quedar a medias.`;
+  if (versionMenor(nube, esperado)) return `La nube está en la ${nube || 'versión anterior'} y esta app espera la ${esperado}. Falta actualizar la nube: hasta entonces, algunas funciones nuevas no van a andar.`;
+  return '';
+}
+async function revisarEsquema() {
+  try {
+    const { data, error } = await sb.from('esquema_version').select('version,app_minima').limit(1);
+    if (error) {
+      if (!/PGRST205|42P01|esquema_version/.test(`${error.code || ''} ${error.message || ''}`)) return;   // sin red: no se sabe
+      S.avisoEsquema = avisoEsquema(null, GUIA_VERSION);
+    } else S.avisoEsquema = avisoEsquema((data || [])[0] || null, GUIA_VERSION);
+  } catch (e) { return; }
+  mostrarBannerEsquema();
+}
+function mostrarBannerEsquema() {
+  let b = $('#banner-esquema');
+  if (!S.avisoEsquema) { if (b) b.remove(); return; }
+  if (!b) { b = document.createElement('div'); b.id = 'banner-esquema'; b.className = 'card'; b.style.margin = '10px 12px 0'; $('#estado-laptop').parentElement.after(b); }
+  b.innerHTML = `<div class="tit">Versión de la nube</div><div class="peq muted">${h(S.avisoEsquema)}</div>`;
 }
 
 // ---------- Actualizaciones de la app (aviso + instalar, sin buscar archivos) ----------
@@ -1466,7 +1935,7 @@ function mostrarBannerVersion() {
     <div class="peq muted" style="margin-top:6px">Se descarga y Android te pregunta si instalar. Se instala encima: no pierdes nada.</div>`;
   $('#v-instalar').onclick = async () => {
     const { data, error } = await sb.storage.from('app').createSignedUrl(d.ruta, 3600);
-    if (error) return toast('No se pudo preparar la descarga: ' + error.message);
+    if (error) return toast('No se pudo preparar la descarga: ' + errorNube(error));
     if (P.Browser) await P.Browser.open({ url: data.signedUrl }); else window.open(data.signedUrl, '_system');
   };
 }
@@ -1478,7 +1947,7 @@ if (P.App) {
     if (S.vista !== 'inicio') return mostrar('inicio'); P.App.minimizeApp();
   });
   P.App.addListener('pause', () => { S.enFondo = true; });
-  P.App.addListener('resume', () => { S.enFondo = false; if (S.usuario) { estadoLaptop(); insignia(); revisarVersion(); if (![...document.querySelectorAll('#vista textarea, #vista input')].some(escribiendo)) mostrar(S.vista); } });
+  P.App.addListener('resume', () => { S.enFondo = false; if (S.usuario) { estadoLaptop(); insignia(); revisarVersion(); revisarEsquema(); limpiarAvisos(); if (S.negociosFallo) reintentarNegocios(); if (![...document.querySelectorAll('#vista textarea, #vista input')].some(escribiendo)) mostrar(S.vista); } });
 }
 if ('serviceWorker' in navigator && !NATIVO && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
 iniciar();

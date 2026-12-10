@@ -1,0 +1,34 @@
+/* CGE 2.0.40 · Un solo archivo de diseño para la computadora y el teléfono (encargo, sección 5.3, punto 4).
+   Colores, letra, botones y tarjetas, en oscuro y en claro. Se edita SOLO aquí: herramientas/sincronizar_diseno.py lo
+   copia dentro de codigo/fase1/cge.html (entre DISENO y FIN-DISENO) y la prueba test_etapa_2040_diseno falla si
+   quedan distintos. Los tamaños los pone cada app (el teléfono lleva botones más grandes, pedido de Raúl en la 2.0.3).
+   Tema: data-theme="claro" u "oscuro" en <html>; «Del sistema» lo resuelve cada app con prefers-color-scheme.
+   Modo claro con contraste, no plano (buzón 3a6f2faa): fondo y tarjetas distintos, bordes marcados y sombra. */
+:root{color-scheme:dark;
+  --bg:#0e181c;--panel:#152329;--panel2:#1c3039;--line:#2a3e47;--text:#e8f0f2;--muted:#94abb2;
+  --accent:#7fd1c7;--accent-texto:#06201c;--violeta:#b9a8ff;--oro:#e8b25a;
+  --ok:#6fd39a;--warn:#f2c46d;--bad:#ff8a80;--chip:#22313a;
+  --sombra:inset 0 1px 0 rgba(255,255,255,.04),0 6px 22px rgba(0,0,0,.25);
+  --letra:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  /* los mismos colores con los nombres que ya usaba cada app */
+  --card:var(--panel);--acc:var(--accent);--acc2:var(--violeta);--accent2:var(--oro)}
+:root[data-theme="claro"]{color-scheme:light;
+  --bg:#e3eaee;--panel:#ffffff;--panel2:#eef3f6;--line:#b9c7cf;--text:#0f1d26;--muted:#455661;
+  --accent:#0f7a6e;--accent-texto:#ffffff;--violeta:#5b46c9;--oro:#8a5a0f;
+  --ok:#12703f;--warn:#7d5304;--bad:#a82828;--chip:#d6e0e6;
+  --sombra:0 1px 2px rgba(15,29,38,.08),0 6px 18px rgba(15,29,38,.10)}
+body{font-family:var(--letra);color:var(--text)}
+.card{background:var(--panel);border:1px solid var(--line);box-shadow:var(--sombra)}
+.btn{background:var(--accent);color:var(--accent-texto);border:0;font-weight:600;cursor:pointer}
+.ghost{background:none;border:1px solid var(--line);color:var(--text);cursor:pointer}
+.muted{color:var(--muted)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+/* oscuro: el «laboratorio estelar» (tarjetas de vidrio sobre el cielo) */
+:root:not([data-theme="claro"]) .card{background:linear-gradient(180deg,rgba(28,42,50,.86),rgba(18,29,35,.86));border-color:rgba(185,168,255,.10)}
+/* claro: sin cielo, con fondo, bordes y sombras que separan cada cosa */
+:root[data-theme="claro"]{background:linear-gradient(180deg,#eaf0f3 0%,#dce5ea 100%) fixed}
+:root[data-theme="claro"] .cielo{display:none}
+:root[data-theme="claro"] body{background:transparent}
+:root[data-theme="claro"] header{background:rgba(255,255,255,.94);box-shadow:0 1px 0 var(--line),0 4px 14px rgba(15,29,38,.08)}
+:root[data-theme="claro"] h2{color:#2b3d48}
+:root[data-theme="claro"] .btn{background:var(--accent);box-shadow:0 2px 8px rgba(15,122,110,.28)}
+:root[data-theme="claro"] .ghost{background:var(--panel)}
