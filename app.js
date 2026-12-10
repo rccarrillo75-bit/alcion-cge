@@ -610,13 +610,28 @@ async function tarjetaPropuesta(p) {
 }
 
 const permisosMostrados = new Map(), notasPermisos = new Set(), permisosRecientes = new Map();
+// 2.0.46 (Raúl: «en el chat ella sí explica, pero se aprueba en la notificación y uno no sabe a qué chat pertenece»):
+// la computadora manda delante del detalle el tema y lo que Alción escribió en el chat antes de pedir el sí.
+function partesPermiso(detalle) {
+  let d = String(detalle || ''), tema = '', dice = '';
+  const fin = d.indexOf('---FIN---\n');
+  if (/^---(TEMA|DICE)---\n/.test(d) && fin >= 0) {
+    const cab = d.slice(0, fin); d = d.slice(fin + 10);
+    const t = cab.match(/---TEMA---\n([\s\S]*?)\n(?:---DICE---\n|$)/); if (t) tema = t[1].trim();
+    const s = cab.match(/---DICE---\n([\s\S]*)$/); if (s) dice = s[1].trim();
+  }
+  const p = d.split('\n---COMANDO---\n');
+  return { tema, dice, explica: p.length > 1 ? p[0] : '', cmd: p.length > 1 ? p[1] : p[0] };
+}
 function tarjetaPermiso(a) {
   if (a.estado === 'esperando') permisosMostrados.set(a.id, a);
   // 2.0.32 (Raúl): «más detalles» = qué va a pasar y qué afecta, en palabras; el comando técnico queda aparte
-  const partes = String(a.detalle || '').split('\n---COMANDO---\n'), explica = partes.length > 1 ? partes[0] : '', cmd = partes.length > 1 ? partes[1] : partes[0];
+  const { tema, dice, explica, cmd } = partesPermiso(a.detalle);
   return `<div class="card permiso" data-dest="a${h(a.id)}"><div class="peq muted">${h(nombreNegocio(a.negocio))} · ${hace(a.creada)}</div>
+    ${tema ? `<div class="peq" style="margin-top:2px">Tema: «${h(tema)}»</div>` : ''}
     <div class="tit" style="margin-top:2px">${h(a.que_hace || a.titulo)}</div>
-    <div class="peq"><span class="warn">Pide tu sí porque es:</span> ${h(a.categoria || '')}</div>
+    ${dice ? `<div class="peq muted" style="margin-top:8px">Lo que Alción te explicó en el chat:</div><div style="white-space:pre-wrap;font-size:15px;line-height:1.45;max-height:12em;overflow:auto;border-left:3px solid var(--acento,#7fd1c7);padding:4px 0 4px 10px;margin-top:4px">${h(dice)}</div>` : ''}
+    <div class="peq" style="margin-top:6px"><span class="warn">Pide tu sí porque es:</span> ${h(a.categoria || '')}</div>
     ${explica ? `<details style="margin-top:8px"><summary>Ver qué va a hacer y por qué</summary><div style="margin-top:6px;white-space:pre-wrap;font-size:16px;line-height:1.5">${h(explica)}</div></details>` : ''}
     ${cmd ? `<details class="peq" style="margin-top:6px"><summary class="muted">Ver el comando técnico</summary><div style="white-space:pre-wrap;word-break:break-all;margin-top:6px">${h(cmd).slice(0, 1200)}</div></details>` : ''}
     ${a.orden ? `<button class="ghost" data-ir='${h(JSON.stringify({vista:'ordenes',negocio:a.negocio,id:'o'+a.orden,turno:a.orden}))}'>Abrir tema</button>` : ''}
@@ -1157,30 +1172,122 @@ async function vBandeja() {
   });
 }
 
-// ---------- Capturar material (va a la carpeta del cliente en la laptop) ----------
+// ---------- Agregar (2.0.46): material, libros y competidores en un solo lugar ----------
+// Raúl (10-dic): «agregué el libro Yo Soy Tu Ser y no sé dónde decirle»; «no sé dónde agregar las competencias, no sé
+// dónde se ven las que están»; «si quiero quitar un competidor que no me guste, tampoco puedo». Antes esta pestaña solo
+// subía material para piezas y la única forma de marcar un competidor era escribir «[COMPETIDOR]» en la nota.
+const MARCA_REF = '[REFERENCIA]', MARCA_COMP = '[COMPETIDOR]', MARCA_QUITAR = '[QUITAR COMPETIDOR]';
+const marcaDe = n => { const t = String(n || '').trimStart().toUpperCase(); return [MARCA_QUITAR, MARCA_REF, MARCA_COMP].find(m => t.startsWith(m)) || null; };
 async function vCapturar() {
   const m = $('#vista');
-  if (!puede('subir')) { m.innerHTML = `<h2>Material para ${h(nombreNegocio(S.negocio))}</h2><div class="card peq muted">Para subir material a este negocio, el administrador debe darte el permiso «Subir material».</div>`; return; }
-  m.innerHTML = `<h2>Material para ${h(nombreNegocio(S.negocio))}</h2><div class="card">
-    <div class="fila"><button class="btn" id="m-foto">📷 Foto o video</button><button class="ghost" id="m-archivo">Elegir archivo</button></div>
-    <div class="fila" style="margin-top:8px"><button class="ghost" id="m-voz">🎙 Nota de voz</button></div>
-    <textarea id="m-nota" rows="2" style="margin-top:8px" placeholder="Nota para Alción (opcional)"></textarea>
-    <input type="file" id="m-in-cam" accept="image/*,video/*" capture="environment" hidden>
-    <input type="file" id="m-in" accept="image/*,video/*,audio/*,application/pdf" multiple hidden>
-    <p class="muted peq">Llega a la carpeta del cliente en la laptop (MATERIAL-DESDE-TELEFONO). Hasta 48 MB por archivo.</p></div>
+  if (!puede('subir')) { m.innerHTML = `<h2>Agregar a ${h(nombreNegocio(S.negocio))}</h2><div class="card peq muted">Para agregar material, libros o competidores a este negocio, el administrador debe darte el permiso «Subir material».</div>`; return; }
+  const que = S.agregarQue || 'material';
+  m.innerHTML = `<h2>Agregar a ${h(nombreNegocio(S.negocio))}</h2>
+    <div class="card"><p class="peq muted" style="margin-top:0">¿Qué quieres agregar?</p>
+    <div class="fila" role="tablist">${[['material', '📷 Material'], ['libro', '📚 Libro o documento'], ['competidor', '🎯 Competidor']].map(([k, t]) =>
+      `<button role="tab" aria-selected="${k === que}" class="${k === que ? 'btn' : 'ghost'}" data-ag="${k}">${t}</button>`).join('')}</div>
+    <div id="ag-cuerpo" style="margin-top:10px"></div></div>
+    <h2>Competidores</h2><div id="ag-comp"><p class="vacio">Cargando…</p></div>
+    <h2>Libros y documentos</h2><div id="ag-libros"><p class="vacio">Cargando…</p></div>
     <h2>Enviado</h2><div id="m-lista"></div>`;
-  $('#m-foto').onclick = () => $('#m-in-cam').click();
-  $('#m-archivo').onclick = () => $('#m-in').click();
-  const subirTodos = async files => { for (const f of files) await subirMaterial(f, f.name, $('#m-nota').value); $('#m-nota').value = ''; listaCapturas(); };
-  $('#m-in-cam').onchange = e => subirTodos(e.target.files);
-  $('#m-in').onchange = e => subirTodos(e.target.files);
-  $('#m-voz').onclick = () => notaDeVoz($('#m-voz'), blob => subirMaterial(blob, `nota-de-voz-${Date.now()}.webm`, $('#m-nota').value).then(listaCapturas));
-  listaCapturas();
+  m.querySelectorAll('[data-ag]').forEach(b => b.onclick = () => { S.agregarQue = b.dataset.ag; vCapturar(); });
+  const c = $('#ag-cuerpo');
+  if (que === 'material') {
+    c.innerHTML = `<p class="peq" style="margin-top:0">Fotos, videos o audios para las piezas de este cliente.</p>
+      <div class="fila"><button class="btn" id="m-foto">📷 Foto o video</button><button class="ghost" id="m-archivo">Elegir archivo</button></div>
+      <div class="fila" style="margin-top:8px"><button class="ghost" id="m-voz">🎙 Nota de voz</button></div>
+      <textarea id="m-nota" rows="2" style="margin-top:8px" placeholder="Nota para Alción (opcional)"></textarea>
+      <input type="file" id="m-in-cam" accept="image/*,video/*" capture="environment" hidden>
+      <input type="file" id="m-in" accept="image/*,video/*,audio/*,application/pdf" multiple hidden>
+      <p class="muted peq">Llega a la carpeta del cliente en la computadora (MATERIAL-DESDE-TELEFONO) y entra al plan. Hasta 48 MB por archivo.</p>`;
+    $('#m-foto').onclick = () => $('#m-in-cam').click();
+    $('#m-archivo').onclick = () => $('#m-in').click();
+    const subirTodos = async files => { for (const f of files) await subirMaterial(f, f.name, $('#m-nota').value); $('#m-nota').value = ''; listaCapturas(); };
+    $('#m-in-cam').onchange = e => subirTodos(e.target.files);
+    $('#m-in').onchange = e => subirTodos(e.target.files);
+    $('#m-voz').onclick = () => notaDeVoz($('#m-voz'), blob => subirMaterial(blob, `nota-de-voz-${Date.now()}.webm`, $('#m-nota').value).then(listaCapturas));
+  } else if (que === 'libro') {
+    c.innerHTML = `<p class="peq" style="margin-top:0">Un libro o documento de consulta. Alción lo usa <b>solo para lo que escribas aquí</b> y solo cuando tú se lo pidas: no cambia las fuentes ni las reglas de siempre del cliente.</p>
+      <label for="ag-uso">¿Para qué se usa? (obligatorio)</label>
+      <textarea id="ag-uso" rows="2" maxlength="400" placeholder="Ej.: Solo para explicar la paz."></textarea>
+      <div class="fila" style="margin-top:8px"><button class="btn" id="ag-libro">📚 Elegir el archivo y enviar</button></div>
+      <input type="file" id="ag-in-libro" accept=".pdf,.doc,.docx,.epub,.txt,.md,.rtf,application/pdf" hidden>
+      <p class="muted peq">Queda en la carpeta del cliente, en «Referencias de consulta», con su uso anotado. Hasta 48 MB.</p>`;
+    $('#ag-libro').onclick = () => { if (!$('#ag-uso').value.trim()) { toast('Primero escribe para qué se usa.'); $('#ag-uso').focus(); return; } $('#ag-in-libro').click(); };
+    $('#ag-in-libro').onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      if (await subirMaterial(f, f.name, `${MARCA_REF} uso: ${$('#ag-uso').value.trim()}`)) { $('#ag-uso').value = ''; listasAgregar(); listaCapturas(); }
+    };
+  } else {
+    c.innerHTML = `<p class="peq" style="margin-top:0">Una cuenta que hace lo mismo que este cliente. Entra a la lista de abajo y a los análisis de los lunes y jueves.</p>
+      <label for="ag-enlace">Enlace del perfil</label>
+      <input id="ag-enlace" type="url" inputmode="url" autocomplete="off" placeholder="https://www.tiktok.com/@cuenta">
+      <label for="ag-nombre">Nombre (opcional)</label>
+      <input id="ag-nombre" maxlength="100" placeholder="Ej.: Cambio evolutivo">
+      <label for="ag-porque">¿Por qué? (opcional)</label>
+      <input id="ag-porque" maxlength="200" placeholder="Ej.: hace lo mismo en videos cortos">
+      <div class="fila" style="margin-top:8px"><button class="btn" id="ag-comp-btn">🎯 Agregar competidor</button></div>
+      <p class="muted peq">Sirve el enlace del perfil de TikTok, Instagram, YouTube o Facebook, o su página web. El enlace de un video solo sirve si escribes también el nombre.</p>`;
+    $('#ag-comp-btn').onclick = async () => {
+      const enlace = $('#ag-enlace').value.trim(), nombre = $('#ag-nombre').value.trim(), porque = $('#ag-porque').value.trim();
+      if (!/^https:\/\/\S+\.\S+/.test(enlace)) { toast(enlace.startsWith('@') ? 'Pega el enlace completo del perfil (https://…).' : 'Pega el enlace del perfil (empieza con https://).'); $('#ag-enlace').focus(); return; }
+      if (await pedidoCompetidor(`${MARCA_COMP} ${enlace}${nombre || porque ? ' · ' + nombre : ''}${porque ? ' · ' + porque : ''}`, nombre || enlace)) {
+        ['#ag-enlace', '#ag-nombre', '#ag-porque'].forEach(s => $(s).value = ''); toast('Listo: se suma a la lista en cuanto la computadora lo lea.'); listasAgregar(); listaCapturas();
+      }
+    };
+  }
+  listasAgregar(); listaCapturas();
+}
+async function pedidoCompetidor(nota, nombre, negocio) {
+  negocio = negocio || S.negocio;
+  const { error } = await sb.from('capturas').insert({ negocio, ruta: `${negocio}/pedido/${crypto.randomUUID()}`, nombre: (marcaDe(nota) === MARCA_QUITAR ? 'Quitar competidor: ' : 'Competidor: ') + String(nombre || '').slice(0, 90), tipo: null, nota: nota.slice(0, 2000), creado_por: S.usuario.id });
+  if (error) { toast('No se pudo enviar: ' + errorNube(error)); return false; }
+  return true;
+}
+async function listasAgregar() {
+  const neg = S.negocio;
+  const [met, caps] = await Promise.all([
+    sb.from('metricas').select('datos,actualizado').eq('negocio', neg).order('fecha', { ascending: false }).limit(1),
+    sb.from('capturas').select('nombre,nota,estado,ruta_local,creado').eq('negocio', neg).eq('estado', 'subida').order('creado', { ascending: false }).limit(30)]);
+  if (S.negocio !== neg) return;
+  const d = ((met.data || [])[0] || {}).datos || {};
+  const enCamino = (caps.data || []).filter(x => marcaDe(x.nota));
+  const comp = Array.isArray(d.competidores) ? d.competidores : null, libros = Array.isArray(d.referencias) ? d.referencias : null;
+  const ec = $('#ag-comp');
+  if (ec) {
+    const quitando = new Set(enCamino.filter(x => marcaDe(x.nota) === MARCA_QUITAR).map(x => x.nota.slice(MARCA_QUITAR.length).trim().split(' · ')[0]));
+    const pend = enCamino.filter(x => marcaDe(x.nota) === MARCA_COMP).map(x => `<div class="card peq muted">⏳ ${h(x.nombre)} · se suma en cuanto la computadora lo lea</div>`).join('');
+    const rol = c => c.tipo === 'directo' ? 'Directo' : `Secundario${c.rol ? ' · ' + ({ regional: 'regional', referente: 'referente', otro_idioma: 'otro idioma' }[c.rol] || c.rol) : ''}`;
+    ec.innerHTML = pend + (comp === null ? '<p class="vacio">La lista llega con la próxima lectura de la computadora.</p>' : comp.length ? comp.map(c => {
+      const clave = c.enlace || c.nombre, yendo = quitando.has(clave);
+      return `<div class="card peq fila" style="justify-content:space-between;align-items:center"><div><b>${h(c.nombre || c.enlace)}</b> <span class="muted">· ${h(rol(c))}</span>${c.enlace ? `<br><a href="${h(c.enlace)}" target="_blank" rel="noopener">${h(c.enlace.replace(/^https:\/\/(www\.)?/, '').slice(0, 48))}</a>` : ''}</div>
+        ${yendo ? '<span class="muted">Quitando…</span>' : `<button class="ghost" data-quitar="${h(clave)}" data-nombre="${h(c.nombre || '')}">Quitar</button>`}</div>`;
+    }).join('') : '<p class="vacio">Todavía no hay competidores. Agrégalos arriba.</p>');
+    ec.querySelectorAll('[data-quitar]').forEach(b => b.onclick = async () => {
+      if (!confirm(`¿Quitar «${b.dataset.nombre || b.dataset.quitar}» de los competidores? No vuelve a entrar en los análisis.`)) return;
+      b.disabled = true;
+      if (await pedidoCompetidor(`${MARCA_QUITAR} ${b.dataset.quitar}${b.dataset.nombre ? ' · ' + b.dataset.nombre : ''}`, b.dataset.nombre || b.dataset.quitar)) { toast('Listo: sale de la lista en cuanto la computadora lo lea.'); listasAgregar(); listaCapturas(); }
+      else b.disabled = false;
+    });
+  }
+  const el = $('#ag-libros');
+  if (el) {
+    const pend = enCamino.filter(x => marcaDe(x.nota) === MARCA_REF).map(x => `<div class="card peq muted">⏳ ${h(x.nombre)} · se registra en cuanto la computadora lo baje</div>`).join('');
+    el.innerHTML = pend + (libros === null ? '<p class="vacio">La lista llega con la próxima lectura de la computadora.</p>' : libros.length ? libros.map(r =>
+      `<div class="card peq"><b>📚 ${h(r.nombre)}</b> · ${h(r.fecha || '')}<br><span class="muted">Uso: ${h(r.uso)}</span></div>`).join('') : '<p class="vacio">Ningún libro ni documento de consulta todavía.</p>');
+  }
 }
 async function listaCapturas() {
   const { data } = await sb.from('capturas').select('*').eq('negocio', S.negocio).order('creado', { ascending: false }).limit(15);
   const e = $('#m-lista'); if (!e) return;
-  e.innerHTML = (data || []).map(c => `<div class="card peq"><b>${h(c.nombre)}</b> · ${hace(c.creado)}<br><span class="${c.estado === 'en_laptop' ? 'ok' : c.estado === 'error' ? 'bad' : 'muted'}">${{ subida: 'Ya está · entra al plan en cuanto la computadora lo baje', en_laptop: 'Ya está en el plan y en la carpeta del cliente', error: 'Error al bajar' }[c.estado]}</span></div>`).join('') || '<p class="vacio">Nada enviado todavía.</p>';
+  const estado = c => {
+    const m = marcaDe(c.nota);
+    if (c.estado === 'error') return `Error: ${c.ruta_local || 'no se pudo'}`;
+    if (m === MARCA_COMP || m === MARCA_QUITAR) return c.estado === 'en_laptop' ? (c.ruta_local || 'Hecho') : 'En camino a la computadora';
+    if (m === MARCA_REF) return c.estado === 'en_laptop' ? 'Registrado con su uso en la carpeta del cliente' : 'En camino a la computadora';
+    return { subida: 'Ya está · entra al plan en cuanto la computadora lo baje', en_laptop: 'Ya está en el plan y en la carpeta del cliente' }[c.estado] || c.estado;
+  };
+  e.innerHTML = (data || []).map(c => `<div class="card peq"><b>${h(c.nombre)}</b> · ${hace(c.creado)}<br><span class="${c.estado === 'en_laptop' ? 'ok' : c.estado === 'error' ? 'bad' : 'muted'}">${h(estado(c))}</span></div>`).join('') || '<p class="vacio">Nada enviado todavía.</p>';
 }
 async function subirMaterial(archivo, nombre, nota, negocio) {
   negocio = negocio || S.negocio;
@@ -1192,7 +1299,7 @@ async function subirMaterial(archivo, nombre, nota, negocio) {
   if (up.error) { toast('No se subió ' + nombre + ': ' + errorNube(up.error)); return false; }
   const { error } = await sb.from('capturas').insert({ negocio, ruta, nombre, tipo: archivo.type || null, nota: nota || null, creado_por: S.usuario.id });
   if (error) { toast('No se registró ' + nombre + ': ' + errorNube(error)); return false; }
-  toast('Listo, ya está: ' + nombre + ' entra al plan de ' + nombreNegocio(negocio) + '.'); return true;
+  toast(marcaDe(nota) === MARCA_REF ? `Listo: «${nombre}» queda como libro de consulta de ${nombreNegocio(negocio)}, con su uso.` : 'Listo, ya está: ' + nombre + ' entra al plan de ' + nombreNegocio(negocio) + '.'); return true;
 }
 
 async function notaDeVoz(btn, listo) {
@@ -1500,7 +1607,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.0.45';
+const VERSION_APP = '2.0.46';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
@@ -1663,13 +1770,16 @@ async function iniciarGuia() {
     const actual = await versionApp();
     let visto = localStorage.getItem('guia-vista');
     if (!visto && localStorage.getItem('aviso-version') !== null) visto = '2.0.6';   // ya la usaba antes de los recorridos
-    if (!visto) await Guia.correr(GUIA.bienvenida, mostrar, 'Bienvenida');
+    let corrio = false;
+    if (!visto) { await Guia.correr(GUIA.bienvenida, mostrar, 'Bienvenida'); corrio = true; }
     else if (Guia.cmp(actual, visto) > 0) {
       const pasos = Guia.novedadesDesde(visto, actual);
-      if (pasos.length) await Guia.correr(pasos, mostrar, 'Novedades ' + actual);
+      if (pasos.length) { await Guia.correr(pasos, mostrar, 'Novedades ' + actual); corrio = true; }
     }
     localStorage.setItem('guia-vista', actual);
-    mostrar('inicio');
+    // 2.0.46: sin recorrido no se vuelve a «Hoy»: antes, al segundo de abrir, sacaba a la persona de la pestaña que ya
+    // había tocado (o de la que abrió un aviso)
+    if (corrio) mostrar('inicio');
   } finally { S.guiando = false; }
 }
 
@@ -1716,7 +1826,7 @@ function yaAvisado(k) {                     // 2.0.31: un mismo aviso suena una 
   if (v.some(x => x[0] === k)) return true;
   v.push([k, Date.now()]); localStorage.setItem('avisados', JSON.stringify(v.slice(-300))); return false;
 }
-function textoPermiso(a) { return `¿Apruebas esto? ${a.que_hace || a.titulo}${a.categoria ? ` (es: ${a.categoria})` : ''}`; }
+function textoPermiso(a) { const { tema } = partesPermiso(a.detalle); return `¿Apruebas esto? ${a.que_hace || a.titulo}${a.categoria ? ` (es: ${a.categoria})` : ''}${tema ? ` · tema «${tema}»` : ''}`; }
 // 2.0.40 (punto 4 · buzón 13a33efd): una entrega con los mismos archivos que ya viste no vuelve a avisar; la tarjeta
 // dice «sin cambios desde el …» (la computadora compara la huella de cada archivo).
 function sinCambios(r) { const a = (Array.isArray(r && r.archivos) ? r.archivos : []).filter(x => x && x.subido); return a.length > 0 && a.every(x => x.igual_desde); }
