@@ -391,7 +391,7 @@ function cajaOrden() {
   // 2.0.15 (pedido de Raúl): una línea dice a quién le hablas y en qué tema; Enviar fijo debajo del micrófono
   const r = S.respondiendo && S.respondiendo.negocio === S.negocio ? S.respondiendo : null;
   return `<div class="card caja-orden"><div class="o-contexto peq" id="o-para">Para <b>Alción</b> · ${h(nombreNegocio(S.negocio))}${r ? `<span class="o-resp">↩ Respondiendo a «${h(r.titulo)}» <button class="x" id="o-noresp" aria-label="Quitar">✕</button></span>` : ''}</div>
-    <div class="orden"><textarea id="o-texto" rows="2" placeholder="${r ? 'Escribe tu respuesta para ese tema…' : 'Dile a Alción: «haz…», «corrige…»'}"></textarea>
+    <div class="orden"><textarea id="o-texto" rows="2" placeholder="${r ? (r.permiso ? 'Escribe «sí», «no» o tu respuesta para ese tema…' : 'Escribe tu respuesta para ese tema…') : 'Dile a Alción: «haz…», «corrige…»'}"></textarea>
     <div class="o-botones"><button class="mic" id="o-mic" aria-label="Dictar">🎙</button><button class="btn enviar" id="o-enviar" aria-label="Enviar">➤</button></div></div></div>`;
 }
 const enviosOrden = new Map(), borradoresOrden = new Map();
@@ -623,18 +623,19 @@ function partesPermiso(detalle) {
   const p = d.split('\n---COMANDO---\n');
   return { tema, dice, explica: p.length > 1 ? p[0] : '', cmd: p.length > 1 ? p[1] : p[0] };
 }
-function tarjetaPermiso(a) {
+function tarjetaPermiso(a, enTema = false) {
   if (a.estado === 'esperando') permisosMostrados.set(a.id, a);
   // 2.0.32 (Raúl): «más detalles» = qué va a pasar y qué afecta, en palabras; el comando técnico queda aparte
   const { tema, dice, explica, cmd } = partesPermiso(a.detalle);
   return `<div class="card permiso" data-dest="a${h(a.id)}"><div class="peq muted">${h(nombreNegocio(a.negocio))} · ${hace(a.creada)}</div>
     ${tema ? `<div class="peq" style="margin-top:2px">Tema: «${h(tema)}»</div>` : ''}
     <div class="tit" style="margin-top:2px">${h(a.que_hace || a.titulo)}</div>
-    ${dice ? `<div class="peq muted" style="margin-top:8px">Lo que Alción te explicó en el chat:</div><div style="white-space:pre-wrap;font-size:15px;line-height:1.45;max-height:12em;overflow:auto;border-left:3px solid var(--acento,#7fd1c7);padding:4px 0 4px 10px;margin-top:4px">${h(dice)}</div>` : ''}
+    ${dice ? `<div class="peq muted" style="margin-top:8px">Alción te dice:</div><div style="white-space:pre-wrap;font-size:15px;line-height:1.45;max-height:12em;overflow:auto;border-left:3px solid var(--acento,#7fd1c7);padding:4px 0 4px 10px;margin-top:4px">${h(dice)}</div>` : ''}
     <div class="peq" style="margin-top:6px"><span class="warn">Pide tu sí porque es:</span> ${h(a.categoria || '')}</div>
     ${explica ? `<details style="margin-top:8px"><summary>Ver qué va a hacer y por qué</summary><div style="margin-top:6px;white-space:pre-wrap;font-size:16px;line-height:1.5">${h(explica)}</div></details>` : ''}
     ${cmd ? `<details class="peq" style="margin-top:6px"><summary class="muted">Ver el comando técnico</summary><div style="white-space:pre-wrap;word-break:break-all;margin-top:6px">${h(cmd).slice(0, 1200)}</div></details>` : ''}
-    ${a.orden ? `<button class="ghost" data-ir='${h(JSON.stringify({vista:'ordenes',negocio:a.negocio,id:'o'+a.orden,turno:a.orden}))}'>Abrir tema</button>` : ''}
+    ${a.orden && !enTema ? `<button class="ghost" data-responder-permiso='${h(JSON.stringify({orden:a.orden,negocio:a.negocio,titulo:tema||a.que_hace||''}))}'>↩ Responder en el chat</button>` : ''}
+    ${enTema && a.estado === 'esperando' ? '<p class="peq muted" style="margin-top:6px">O escribe «sí» o «no» con ↩ Responder, aquí abajo.</p>' : ''}
     ${a.estado === 'esperando' ? `<div class="fila" data-decision style="margin-top:10px"><button class="btn" data-permiso="${h(a.id)}" data-si="1">Sí, adelante</button><button class="ghost" data-permiso="${h(a.id)}">No</button><button class="ghost" data-nota="abrir">No, con una nota</button></div>
     <div data-form-nota ${notasPermisos.has(a.id) ? '' : 'hidden'}><textarea rows="2" maxlength="1000" aria-label="Tu nota para Alción" placeholder="Esta acción no se hace. Escribe qué quieres en su lugar…"></textarea><button class="btn" data-permiso="${h(a.id)}" data-nota="enviar">Enviar nota</button></div>` : '<p class="muted" role="status">Esta solicitud ya tiene una decisión.</p>'}</div>`;
 }
@@ -749,6 +750,16 @@ function activarDecisiones() {
     if (error) return toast(errorNube(error));
     toast({ me_gusta: 'Quedó como encargo. No se publica nada sin tu sí.', cambiar: 'Alción la rehace.', no: 'Descartada.' }[b.dataset.d]); mostrar(S.vista);
   });
+  // 2.0.48 (Raúl: «que lo pueda responder en órdenes también, porque solo sale aprobar»): desde Hoy o el aviso, el
+  // tema de la tarjeta se abre en Órdenes con la caja lista para escribir «sí», «no» o lo que quieras decirle.
+  document.querySelectorAll('[data-responder-permiso]').forEach(b => b.onclick = async () => {
+    const d = JSON.parse(b.dataset.responderPermiso);
+    let hilo = d.orden;
+    try { const { data } = await sb.from('ordenes').select('id,hilo').eq('id', d.orden).maybeSingle(); if (data) hilo = data.hilo || data.id; } catch (e) { }
+    S.respondiendo = { hilo, titulo: d.titulo || 'este tema', negocio: d.negocio, permiso: true };
+    await irA({ vista: 'ordenes', negocio: d.negocio, id: 'o' + hilo });
+    const t = $('#o-texto'); if (t) { t.focus(); t.scrollIntoView({ block: 'center' }); }
+  });
   document.querySelectorAll('[data-permiso]').forEach(b => b.onclick = async () => {
     const card = b.closest('.permiso'), si = b.dataset.si === '1', id = b.dataset.permiso;
     const nota = b.dataset.nota === 'enviar' ? card.querySelector('textarea').value.trim() : null;
@@ -838,10 +849,11 @@ async function vOrdenes() {
 async function pintarOrdenes() {
   const negocio = S.negocio, lista = $('#o-lista'), rev = ++revisionTemas;
   const destino = S.destino?.vista === 'ordenes' ? S.destino : null;
-  const [ultimas, validacion, recientes] = await Promise.all([
+  const [ultimas, validacion, recientes, esperan] = await Promise.all([
     sb.from('ordenes').select('*').eq('negocio', negocio).order('creada', {ascending:false}).order('id', {ascending:false}).limit(30),
     sb.from('resultados').select('id,titulo,orden_id').eq('negocio', negocio).eq('estado','por_aprobar').limit(40),
-    sb.from('ordenes').select('*').eq('negocio', negocio).in('estado',['lista','error']).order('terminada',{ascending:false,nullsFirst:false}).limit(15)]);
+    sb.from('ordenes').select('*').eq('negocio', negocio).in('estado',['lista','error']).order('terminada',{ascending:false,nullsFirst:false}).limit(15),
+    sb.from('aprobaciones').select('*').eq('negocio', negocio).eq('estado','esperando').order('creada',{ascending:false})]);
   const vigente = () => lista === $('#o-lista') && negocio === S.negocio && rev === revisionTemas;
   if (!vigente()) return;
   if (ultimas.error) { if (!lista.querySelector('details')) lista.textContent = 'No pude cargar las órdenes.'; return; }
@@ -849,19 +861,23 @@ async function pintarOrdenes() {
   const filas = [...new Map([...(recientes.data||[]),...(ultimas.data||[])].map(o=>[o.id,o])).values()]
     .sort((a,b)=>b.creada.localeCompare(a.creada)||b.id.localeCompare(a.id));
   const referencias = new Map(filas.map(o=>[o.id,o]));
-  const faltan = [...new Set(porValidar.map(r=>r.orden_id).filter(id=>id&&!referencias.has(id)))];
+  // 2.0.48 (Raúl: «que lo pueda responder en órdenes también»): la tarjeta que espera el sí va dentro de su tema
+  const permisos = esperan && !esperan.error ? (esperan.data || []) : [];
+  const faltan = [...new Set([...porValidar.map(r=>r.orden_id), ...permisos.map(a=>a.orden)].filter(id=>id&&!referencias.has(id)))];
   if (faltan.length) {
     const {data} = await sb.from('ordenes').select('id,hilo').eq('negocio', negocio).in('id', faltan);
     for (const o of data || []) referencias.set(o.id,o);
   }
   const validarTema = k => porValidar.filter(r=>{const o=referencias.get(r.orden_id);return o&&(o.hilo||o.id)===k});
+  const permisosTema = k => permisos.filter(a=>{const o=referencias.get(a.orden);return o&&(o.hilo||o.id)===k});
+  const pendTema = k => validarTema(k).length + permisosTema(k).length;
   for (const o of filas.filter(o=>!esResolutor(o))) {
     const k=o.hilo||o.id;if(!grupos.has(k))grupos.set(k,[]);grupos.get(k).push(o);
   }
-  const abrir = new Set([...grupos.keys()].filter(k=>Temas.abierto(k,validarTema(k).length)));
+  const abrir = new Set([...grupos.keys()].filter(k=>Temas.abierto(k,pendTema(k))));
   for (const [k,n] of temasAbiertos) if (n===negocio&&Temas.abierto(k,false)) abrir.add(k);
-  for (const r of porValidar) {
-    const o=referencias.get(r.orden_id);if(o&&Temas.abierto(o.hilo||o.id,true))abrir.add(o.hilo||o.id);
+  for (const r of [...porValidar.map(r=>r.orden_id), ...permisos.map(a=>a.orden)]) {
+    const o=referencias.get(r);if(o&&Temas.abierto(o.hilo||o.id,true))abrir.add(o.hilo||o.id);
   }
   const destinoId = destino?.turno || (destino?.id?.startsWith('o') ? destino.id.slice(1) : null);
   if (destinoId) abrir.add(destinoId);
@@ -896,20 +912,21 @@ async function pintarOrdenes() {
     const raiz = os.find(o => o.id === k) || os[os.length - 1];
     const titulo = raiz.titulo || os.find(o => o.titulo)?.titulo || tituloCorto(raiz.texto);
     const etapa = Math.max(...os.map(o => Math.max(o.etapa || 0, o.estado === 'lista' ? 1 : 0)));
-    const ult = os[0], pagina = paginasTema.get(k), valida = validarTema(k), abierto = Temas.abierto(k,valida.length);
+    const ult = os[0], pagina = paginasTema.get(k), valida = validarTema(k), pide = permisosTema(k), abierto = Temas.abierto(k,valida.length+pide.length);
     if (abierto && pagina) { Temas.visto(k,Temas.firma(os)); marcarTurnosVistos(os); }
     const nueva = Temas.nuevo(k,os);
     return `<details class="hilo" data-k="${h(k)}" data-dest="o${h(k)}" style="--c:${colorNeg(negocio)}" ${abierto?'open':''}><summary class="hilo-tit">${estrellas(etapa)}<span>${h(titulo)}</span><small class="${nueva?'nuevo':'muted'}">${h(estadoOrden(ult,nueva))}${nueva&&ult.estado!=='lista'?' · Respuesta nueva de un turno anterior':''} · ${hace(ult.creada)}</small></summary>
       ${abierto ? (pagina ? `${(pagina.masPrevias??pagina.mas)?`<button class="ghost" data-anteriores="${h(k)}">Cargar turnos anteriores</button>`:''}${os.slice().reverse().map(burbuja).join('')}` :
         '<p class="muted">No pude cargar el tema. Ciérralo y vuelve a abrirlo.</p>') : ''}
       ${valida.map(r => `<div class="card" data-aqui style="border:1px solid var(--warn,#e6b84c);margin-top:10px"><b>Espera tu validación:</b> ${h(r.titulo || '')}<div class="fila" style="margin-top:8px"><button class="ghost" data-rv="${r.id}" data-d="no">No</button><button class="ghost" data-rv="${r.id}" data-d="cambiar">Cambiar</button><button class="btn" data-rv="${r.id}" data-d="me_gusta">Me gusta</button></div></div>`).join('')}
-      ${puede('ordenar') ? `<div class="fila acciones-hilo"><button class="ghost" data-responder-hilo="${h(k)}" data-tit="${h(titulo)}">↩ Responder</button><button class="ghost" data-rapido="que" data-hilo="${h(k)}" data-tit="${h(titulo)}">¿Qué pasó?</button><button class="ghost" data-rapido="termina" data-hilo="${h(k)}" data-tit="${h(titulo)}">Termínalo</button></div>` : ''}</details>`;
+      ${pide.map(a => tarjetaPermiso(a, true)).join('')}
+      ${puede('ordenar') ? `<div class="fila acciones-hilo"><button class="ghost" data-responder-hilo="${h(k)}" data-tit="${h(titulo)}"${pide.length ? ' data-pide="1"' : ''}>↩ Responder</button><button class="ghost" data-rapido="que" data-hilo="${h(k)}" data-tit="${h(titulo)}">¿Qué pasó?</button><button class="ghost" data-rapido="termina" data-hilo="${h(k)}" data-tit="${h(titulo)}">Termínalo</button></div>` : ''}</details>`;
   }).join('');
   pintarSin($('#o-lista'), `<p class="muted peq" style="margin:4px 2px 8px">✦ entendido · ✦✦ hecho y aprobado · ✦✦✦ programado o terminado</p>`
     + (abiertos.length ? pintar(abiertos) : (entradas.length ? '<p class="vacio">Nada pendiente: todo está listo.</p>' : '<p class="vacio">Todavía no hay órdenes para este negocio.</p>'))
     + (listos.length ? `<h2 style="margin-top:22px">✔ Listo (${listos.length})</h2><div class="listos">${pintar(listos)}</div>` : ''));
   for (const d of lista.querySelectorAll('details.hilo')) {
-    d.open = Temas.abierto(d.dataset.k,validarTema(d.dataset.k).length);
+    d.open = Temas.abierto(d.dataset.k,pendTema(d.dataset.k));
     d.querySelector('summary').onclick = () => {
       const abre=!d.open;Temas.tocar(d.dataset.k,abre);
       if (abre) temasAbiertos.set(d.dataset.k,negocio);
@@ -936,7 +953,7 @@ async function pintarOrdenes() {
   });
   document.querySelectorAll('[data-responder-hilo]').forEach(b => b.onclick = e => {
     e.preventDefault();
-    S.respondiendo = { hilo: b.dataset.responderHilo, titulo: b.dataset.tit, negocio: S.negocio };
+    S.respondiendo = { hilo: b.dataset.responderHilo, titulo: b.dataset.tit, negocio: S.negocio, permiso: b.dataset.pide === '1' };
     vOrdenes().then(() => { const t = $('#o-texto'); if (t) { t.focus(); t.scrollIntoView({ block: 'center' }); } });
   });
   document.querySelectorAll('[data-rapido]').forEach(b => b.onclick = async e => {
@@ -1607,7 +1624,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.0.47';
+const VERSION_APP = '2.0.48';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
@@ -1826,7 +1843,14 @@ function yaAvisado(k) {                     // 2.0.31: un mismo aviso suena una 
   if (v.some(x => x[0] === k)) return true;
   v.push([k, Date.now()]); localStorage.setItem('avisados', JSON.stringify(v.slice(-300))); return false;
 }
-function textoPermiso(a) { const { tema } = partesPermiso(a.detalle); return `¿Apruebas esto? ${a.que_hace || a.titulo}${a.categoria ? ` (es: ${a.categoria})` : ''}${tema ? ` · tema «${tema}»` : ''}`; }
+// 2.0.48 (Raúl: «las notificaciones no llevan el mensaje del chat»): el aviso es Alción hablando; el tema va en el título
+function textoPermiso(a) { const { dice } = partesPermiso(a.detalle); return dice ? extracto(dice, 240) : `¿Me das el sí para ${String(a.que_hace || a.titulo || 'seguir').replace(/^./, c => c.toLowerCase())}?`; }
+function tituloPermiso(a) { const { tema } = partesPermiso(a.detalle); return `Alción · ${tema || nombreNegocio(a.negocio)}`.slice(0, 90); }
+function extracto(t, n = 160) {
+  const s = String(t || '').split('\n').filter(l => l.trim() && !/^\s*(t[ií]tulo|cierre|siguiente)\s*:/i.test(l)).join(' ')
+    .replace(/\*\*|__|`/g, '').replace(/(^|\s)#+\s/g, ' ').replace(/(^|\s)[-•]\s/g, ' ').replace(/\s+/g, ' ').trim();
+  return s.length > n ? s.slice(0, n).replace(/\s+\S*$/, '') + '…' : s;
+}
 // 2.0.40 (punto 4 · buzón 13a33efd): una entrega con los mismos archivos que ya viste no vuelve a avisar; la tarjeta
 // dice «sin cambios desde el …» (la computadora compara la huella de cada archivo).
 function sinCambios(r) { const a = (Array.isArray(r && r.archivos) ? r.archivos : []).filter(x => x && x.subido); return a.length > 0 && a.every(x => x.igual_desde); }
@@ -1939,7 +1963,7 @@ function escucharCambios() {
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'resultados' }, p => { if (!sinCambios(p.new)) avisar(`Valida una pieza · ${nombreNegocio(p.new.negocio)}`, textoResultado(p.new), 'r' + p.new.id, { vista: 'inicio', negocio: p.new.negocio, id: 'r' + p.new.id }); refrescar(); })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'resultados' }, p => { if (p.new.estado !== 'por_aprobar') { quitarAviso('r' + p.new.id); limpiarAvisos(); } })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'aprobaciones' }, p => { if (p.new.estado !== 'esperando') { quitarAviso('a' + p.new.id); permisoTerminado(p.new.id); limpiarAvisos(); } refrescar(); })
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'aprobaciones' }, p => { avisar(`Alción pide tu sí · ${nombreNegocio(p.new.negocio)}`, textoPermiso(p.new), 'a' + p.new.id, { vista: 'inicio', negocio: p.new.negocio, id: 'a' + p.new.id }); refrescar(); })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'aprobaciones' }, p => { avisar(tituloPermiso(p.new), textoPermiso(p.new), 'a' + p.new.id, { vista: 'inicio', negocio: p.new.negocio, id: 'a' + p.new.id }); refrescar(); })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'altas' }, async p => {
       if (!['lista', 'error'].includes(p.new.estado)) return;
       avisar(p.new.estado === 'lista' ? 'Cliente creado' : 'No se pudo crear el cliente', p.new.respuesta || '');
@@ -1952,7 +1976,8 @@ function escucharCambios() {
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'ordenes' }, p => {
       const dest = { vista: 'ordenes', negocio: p.new.negocio, id: 'o' + (p.new.hilo || p.new.id), turno: p.new.id };
       if (p.new.origen !== 'revisor' && !esResolutor(p.new)) {
-        if (p.new.estado === 'lista' && p.old.estado !== 'lista') avisar(`Listo · ${nombreNegocio(p.new.negocio)}`, p.new.titulo || tituloCorto(p.new.texto), null, dest);
+        // 2.0.48: el aviso trae lo que Alción respondió, no solo el título del pedido
+        if (p.new.estado === 'lista' && p.old.estado !== 'lista') avisar(`Listo · ${nombreNegocio(p.new.negocio)}`, `«${p.new.titulo || tituloCorto(p.new.texto)}»${p.new.respuesta ? ' · Alción: ' + extracto(p.new.respuesta, 200) : ''}`, null, dest);
         if (p.new.estado === 'error' && p.old.estado !== 'error') avisar(`No se pudo (Alción lo reintenta solo) · ${nombreNegocio(p.new.negocio)}`, p.new.titulo || tituloCorto(p.new.texto), null, dest);
       }
       refrescar();
