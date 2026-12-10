@@ -9,7 +9,7 @@
 // REGLA DEL CONSTRUCTOR: cada versión con algo visible nuevo sube GUIA_VERSION y agrega aquí sus pasos
 // (GUIA.novedades['x.y.z']). Las novedades anteriores a la 2.0.40 se quitaron: hablaban de pantallas que la 2.0.40
 // cambió; quien llegue desde cualquier versión vieja ve las de la 2.0.40, que muestran la app como es hoy.
-const GUIA_VERSION = '2.0.40';
+const GUIA_VERSION = '2.0.51';
 const GUIA = {
   bienvenida: [
     { titulo: 'Te doy la bienvenida', texto: 'Alción, tu directora de crecimiento, investiga, crea y programa el contenido de tus negocios. La computadora y el teléfono tienen los mismos lugares: te muestro dónde está cada cosa en un minuto.' },
@@ -27,6 +27,11 @@ const GUIA = {
     { titulo: 'Tú decides', texto: 'Nada se publica, gasta ni envía sin tu sí: Alción te muestra una tarjeta y apruebas con un toque. Las claves de las herramientas se guardan cifradas en la computadora, nunca en el teléfono.' },
   ],
   novedades: {
+    '2.0.51': [
+      { v: 'material', sel: { pc: '#tab-material', tel: 'nav [data-v="capturar"]' }, titulo: 'Plantillas de video', texto: 'En Agregar hay una pestaña nueva, «🎬 Plantillas»: una galería de estilos de video (deporte, pódcast, cine, tecnología, negocios, hechos con IA…), cada uno con su muestra y con lo que Alción ve y sabe hacer.' },
+      { titulo: 'Un estilo más, no otra marca', texto: '«Agregar a este cliente» suma ese estilo como opción adicional: Alción puede usarlo y proponerlo, pero la identidad, las reglas y el manual del cliente siguen mandando. Lo quitas con un toque.' },
+      { v: 'bandeja', sel: { pc: '#tab-bandeja', tel: 'nav [data-v="bandeja"]' }, titulo: 'Estilos nuevos cada mes', texto: 'El día 1 de cada mes Alción busca formatos nuevos y los suma a la galería. Te llegan a la Bandeja como noticias para revisar, y en Hoy queda una sola sugerencia.' },
+    ],
     '2.0.40': [
       { v: 'hoy', sel: { pc: '#tab-hoy', tel: 'nav [data-v="inicio"]' }, titulo: 'Los mismos 7 lugares', texto: 'La computadora y el teléfono tienen ahora los mismos lugares, con los mismos nombres: Hoy, Órdenes, Calendario, Métricas, Bandeja, Material y Ajustes.' },
       { v: 'hoy', sel: { pc: '#tab-calendario', tel: 'nav [data-v="calendario"]' }, titulo: 'Calendario', texto: { pc: 'Lo que está en producción, lo aprobado que falta programar, los próximos 14 días y lo publicado. Antes se llamaba «Contenido».', tel: 'Lo que está en producción, lo aprobado que falta programar, los próximos 14 días y lo publicado. «Programar» pasó de Métricas a aquí.' } },

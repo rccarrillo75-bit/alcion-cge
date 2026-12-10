@@ -1237,7 +1237,7 @@ async function vCapturar() {
   const que = S.agregarQue || 'material';
   m.innerHTML = `<h2>Agregar a ${h(nombreNegocio(S.negocio))}</h2>
     <div class="card"><p class="peq muted" style="margin-top:0">¿Qué quieres agregar?</p>
-    <div class="fila" role="tablist">${[['material', '📷 Material'], ['libro', '📚 Libro o documento'], ['competidor', '🎯 Competidor']].map(([k, t]) =>
+    <div class="fila" role="tablist">${[['material', '📷 Material'], ['libro', '📚 Libro o documento'], ['competidor', '🎯 Competidor'], ['plantillas', '🎬 Plantillas']].map(([k, t]) =>
       `<button role="tab" aria-selected="${k === que}" class="${k === que ? 'btn' : 'ghost'}" data-ag="${k}">${t}</button>`).join('')}</div>
     <div id="ag-cuerpo" style="margin-top:10px"></div></div>
     <h2>Competidores</h2><div id="ag-comp"><p class="vacio">Cargando…</p></div>
@@ -1245,6 +1245,7 @@ async function vCapturar() {
     <h2>Enviado</h2><div id="m-lista"></div>`;
   m.querySelectorAll('[data-ag]').forEach(b => b.onclick = () => { S.agregarQue = b.dataset.ag; vCapturar(); });
   const c = $('#ag-cuerpo');
+  if (que === 'plantillas') { plantillasTel(c); listasAgregar(); listaCapturas(); return; }
   if (que === 'material') {
     c.innerHTML = `<p class="peq" style="margin-top:0">Fotos, videos o audios para las piezas de este cliente.</p>
       <div class="fila"><button class="btn" id="m-foto">📷 Foto o video</button><button class="ghost" id="m-archivo">Elegir archivo</button></div>
@@ -1290,6 +1291,34 @@ async function vCapturar() {
     };
   }
   listasAgregar(); listaCapturas();
+}
+// 2.0.51 (Raúl, 10-dic): galería de plantillas de video. Agregar un estilo suma una OPCIÓN adicional de diseño al
+// cliente: no cambia su identidad, sus reglas ni su manual. La lista llega con la lectura de la computadora; agregar o
+// quitar viaja como un pedido (igual que los competidores). Las muestras en video se ven en la computadora.
+const PL_EMB = { atraer: 'Reel · atraer', mantener: 'Carrusel · mantener', convertir: 'Historia · convertir' };
+async function plantillasTel(c) {
+  const neg = S.negocio;
+  c.innerHTML = '<p class="vacio">Cargando la galería…</p>';
+  const met = await sb.from('metricas').select('datos').eq('negocio', neg).order('fecha', { ascending: false }).limit(1);
+  if (S.negocio !== neg || S.agregarQue !== 'plantillas') return;
+  const L = (((met.data || [])[0] || {}).datos || {}).plantillas;
+  if (!Array.isArray(L)) { c.innerHTML = '<p class="vacio">La galería llega con la próxima lectura de la computadora.</p>'; return; }
+  const mias = L.filter(p => p.en_cliente);
+  c.innerHTML = `<p class="peq" style="margin-top:0">Estilos de video para proponer. Agregar uno suma una <b>opción adicional</b> de diseño: no cambia la identidad, las reglas ni el manual del cliente. Las muestras en video se ven en la computadora (Agregar › Plantillas).</p>
+    <p class="peq"><b>Estilos de este cliente (${mias.length}):</b> ${mias.map(p => h(p.nombre)).join(' · ') || 'ninguno todavía'}</p>
+    ${L.map(p => `<div class="card peq"><b>🎬 ${h(p.nombre)}</b>${p.nueva ? ' <span class="muted">· nuevo</span>' : ''}${p.en_cliente ? ' <span class="muted">· en este cliente</span>' : ''}<br><span class="muted">${p.formato === 'vertical' ? '📱 ' : ''}${h(p.categoria || '')}${(p.embudo || []).map(e => ' · ' + h(PL_EMB[e] || e)).join('')} · ${h(p.fiabilidad || '')}${p.material ? ' · ' + h({ 'sin-grabar': 'no grabas nada', 'algo-grabado': 'algo grabado tuyo', 'grabado-cliente': 'se graba contigo' }[p.material] || '') : ''}</span>
+      <p style="margin:6px 0">${h(p.que_veo)}</p>${p.objetivo ? `<p style="margin:4px 0"><b>Para qué sirve:</b> ${h(p.objetivo)}</p>` : ''}${p.necesita ? `<p style="margin:4px 0"><b>Qué necesito de ti:</b> ${h(p.necesita)}</p>` : ''}${p.fuente ? `<a href="${h(p.fuente)}" target="_blank" rel="noopener">Ver la referencia</a>` : ''}
+      <div class="fila" style="margin-top:6px">${p.en_cliente ? `<button class="ghost" data-pl-q="${h(p.id)}">Quitar de este cliente</button>` : `<button class="btn" data-pl-a="${h(p.id)}">Agregar a este cliente</button>`}</div></div>`).join('')}`;
+  const pedir = async (b, quitar) => {
+    const id = quitar ? b.dataset.plQ : b.dataset.plA, p = L.find(x => x.id === id) || {};
+    if (quitar && !confirm(`¿Quitar «${p.nombre || id}» de las opciones de diseño de este cliente? Su estilo propio no cambia.`)) return;
+    b.disabled = true;
+    const { error } = await sb.from('capturas').insert({ negocio: neg, ruta: `${neg}/pedido/${crypto.randomUUID()}`, nombre: (quitar ? 'Quitar estilo: ' : 'Estilo: ') + String(p.nombre || id).slice(0, 90), tipo: null, nota: `${quitar ? '[QUITAR PLANTILLA]' : '[PLANTILLA]'} ${id}`, creado_por: S.usuario.id });
+    if (error) { toast('No se pudo enviar: ' + errorNube(error)); b.disabled = false; return; }
+    toast(quitar ? 'Listo: sale de este cliente en cuanto la computadora lo lea.' : 'Listo: queda como estilo adicional en cuanto la computadora lo lea.'); b.textContent = 'Enviado'; listaCapturas();
+  };
+  c.querySelectorAll('[data-pl-a]').forEach(b => b.onclick = () => pedir(b, false));
+  c.querySelectorAll('[data-pl-q]').forEach(b => b.onclick = () => pedir(b, true));
 }
 async function pedidoCompetidor(nota, nombre, negocio) {
   negocio = negocio || S.negocio;
@@ -1660,7 +1689,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.0.49';
+const VERSION_APP = '2.0.51';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
