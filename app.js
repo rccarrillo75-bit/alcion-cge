@@ -607,6 +607,16 @@ function tituloCorto(t) {
 }
 // 2.0.21: lo aprobado que espera turno no le pide nada a Raúl: un rótulo que dice cuándo sigue; «Hacer ahora» chico y
 // opcional; «Cancelar» dentro de «⋯».
+// 2.0.53 (Raúl, 10-dic): mientras Alción no contesta, un aviso automático (el único permitido) que da certeza de que
+// el mensaje llegó y de que ella lo va a responder. La respuesta en sí siempre la escribe Alción.
+function avisoEspera(o) {
+  if (o.respuesta || !['nueva', 'en_cola', 'en_curso'].includes(o.estado)) return `<b>${h(estadoOrden(o))}</b>`;
+  const t = o.estado === 'nueva'
+    ? (S.laptopViva ? '📨 Tu mensaje ya llegó. Un momento: Alción lo va a leer y te contesta.' : '📨 Tu mensaje ya llegó a la nube. Alción lo lee y te contesta en cuanto se prenda la computadora.')
+    : o.estado === 'en_cola' ? `📥 Alción ya tiene tu mensaje. Te contesta en cuanto termine lo que está haciendo. <span class="muted">(${h(rotuloCola(o))})</span>`
+    : `<span class="pensando"><i></i><i></i><i></i></span> Alción está leyendo tu mensaje y preparando su respuesta…${o.paso ? ` <span class="muted">(${h(o.paso)})</span>` : ''}`;
+  return `<div class="peq">${t}</div>`;
+}
 function rotuloCola(o) {
   const aprobado = /^El propietario aprobó/.test(o.texto || '');
   const m = String(o.motivo || 'espera su turno').replace(/^En cola\s*·\s*/, '');
@@ -667,9 +677,9 @@ function tarjetaPermiso(a, enTema = false) {
     ${tema ? `<div class="peq" style="margin-top:2px">Tema: «${h(tema)}»</div>` : ''}
     <div class="tit" style="margin-top:2px">${h(a.que_hace || a.titulo)}</div>
     ${dice ? `<div class="peq muted" style="margin-top:8px">Alción te dice:</div><div style="white-space:pre-wrap;font-size:15px;line-height:1.45;max-height:12em;overflow:auto;border-left:3px solid var(--acento,#7fd1c7);padding:4px 0 4px 10px;margin-top:4px">${h(dice)}</div>` : ''}
-    <div class="peq" style="margin-top:6px"><span class="warn">Pide tu sí porque es:</span> ${h(a.categoria || '')}</div>
+    ${explica || !dice ? `<div class="peq" style="margin-top:6px"><span class="warn">Pide tu sí porque es:</span> ${h(a.categoria || '')}</div>` : ''}
     ${explica ? `<details style="margin-top:8px"><summary>Ver qué va a hacer y por qué</summary><div style="margin-top:6px;white-space:pre-wrap;font-size:16px;line-height:1.5">${h(explica)}</div></details>` : ''}
-    ${cmd ? `<details class="peq" style="margin-top:6px"><summary class="muted">Ver el comando técnico</summary><div style="white-space:pre-wrap;word-break:break-all;margin-top:6px">${h(cmd).slice(0, 1200)}</div></details>` : ''}
+    ${cmd ? `<details class="peq" style="margin-top:6px"><summary class="muted">Ver lo que se va a ejecutar (técnico)</summary><div style="white-space:pre-wrap;word-break:break-all;margin-top:6px">${h(cmd).slice(0, 1200)}</div></details>` : ''}
     ${a.orden && !enTema ? `<button class="ghost" data-responder-permiso='${h(JSON.stringify({orden:a.orden,negocio:a.negocio,titulo:tema||a.que_hace||''}))}'>↩ Responder en el chat</button>` : ''}
     ${enTema && a.estado === 'esperando' ? '<p class="peq muted" style="margin-top:6px">O escribe «sí» o «no» con ↩ Responder, aquí abajo.</p>' : ''}
     ${a.estado === 'esperando' ? `<div class="fila" data-decision style="margin-top:10px"><button class="btn" data-permiso="${h(a.id)}" data-si="1">Sí, adelante</button><button class="ghost" data-permiso="${h(a.id)}">No</button><button class="ghost" data-nota="abrir">No, con una nota</button></div>
@@ -935,7 +945,7 @@ async function pintarOrdenes() {
   const quien = o => o.origen === 'revisor' ? '🔎 revisor del día' : (o.creado_por && o.creado_por !== S.usuario.id && S.yo.correos[o.creado_por]) ? 'pidió ' + S.yo.correos[o.creado_por] : '';
   const vistos = o => (o.vista_por || []).filter(u => u !== o.creado_por).length;
   const burbuja = o => `<div class="burbuja-yo" data-dest="t${h(o.id)}">${o.origen==='voz'?'🎙 ':''}${h(o.texto)}<div class="muted peq">${hace(o.creada)}${quien(o)?' · '+h(quien(o)):''}${vistos(o)?' · visto por '+vistos(o):''}</div></div>
-    <div class="burbuja-al" data-k="respuesta-${h(o.id)}"><b>${h(estadoOrden(o))}</b>${o.respuesta?`<div class="respuesta">${mdLigero(o.respuesta)}</div>`:''}${accionesCola(o)}</div>`;
+    <div class="burbuja-al" data-k="respuesta-${h(o.id)}">${avisoEspera(o)}${o.respuesta?`<div class="respuesta">${mdLigero(o.respuesta)}</div>`:''}${accionesCola(o)}</div>`;
   // 2.0.11: cada tema cerrado como un chat (título, estrellas, en qué va); al tocarlo se despliega la conversación
   // 2.0.12 (pedido de Raúl): arriba lo que falta; abajo, en «Listo», lo que cerró el circuito (✦✦✦: programado, o
   // la consulta o corrección ya hecha). Un tema listo vuelve arriba si se le escribe algo nuevo.
@@ -1304,11 +1314,19 @@ async function plantillasTel(c) {
   const L = (((met.data || [])[0] || {}).datos || {}).plantillas;
   if (!Array.isArray(L)) { c.innerHTML = '<p class="vacio">La galería llega con la próxima lectura de la computadora.</p>'; return; }
   const mias = L.filter(p => p.en_cliente);
-  c.innerHTML = `<p class="peq" style="margin-top:0">Estilos de video para proponer. Agregar uno suma una <b>opción adicional</b> de diseño: no cambia la identidad, las reglas ni el manual del cliente. Las muestras en video se ven en la computadora (Agregar › Plantillas).</p>
+  // 2.0.51 (Raúl, 10-dic): el video se ve abierto; viene de la nube en versión liviana y solo se baja al reproducirlo.
+  const urls = {};
+  try {
+    const rutas = L.map(p => p.video).filter(Boolean);
+    if (rutas.length) { const { data } = await sb.storage.from('vistas').createSignedUrls(rutas, 3600); (data || []).forEach(d => { if (d && d.signedUrl) urls[d.path] = d.signedUrl; }); }
+  } catch (e) { }
+  if (S.negocio !== neg || S.agregarQue !== 'plantillas') return;
+  c.innerHTML = `<p class="peq" style="margin-top:0">Estilos de video para proponer. Mira el video y elige por estilo. Agregar uno suma una <b>opción adicional</b> de diseño: no cambia la identidad, las reglas ni el manual del cliente. «Qué va a copiar Alción» trae el detalle.</p>
     <p class="peq"><b>Estilos de este cliente (${mias.length}):</b> ${mias.map(p => h(p.nombre)).join(' · ') || 'ninguno todavía'}</p>
     ${L.map(p => `<div class="card peq"><b>🎬 ${h(p.nombre)}</b>${p.nueva ? ' <span class="muted">· nuevo</span>' : ''}${p.en_cliente ? ' <span class="muted">· en este cliente</span>' : ''}<br><span class="muted">${p.formato === 'vertical' ? '📱 ' : ''}${h(p.categoria || '')}${(p.embudo || []).map(e => ' · ' + h(PL_EMB[e] || e)).join('')} · ${h(p.fiabilidad || '')}${p.material ? ' · ' + h({ 'sin-grabar': 'no grabas nada', 'algo-grabado': 'algo grabado tuyo', 'grabado-cliente': 'se graba contigo' }[p.material] || '') : ''}</span>
-      <p style="margin:6px 0">${h(p.que_veo)}</p>${p.objetivo ? `<p style="margin:4px 0"><b>Para qué sirve:</b> ${h(p.objetivo)}</p>` : ''}${p.necesita ? `<p style="margin:4px 0"><b>Qué necesito de ti:</b> ${h(p.necesita)}</p>` : ''}${p.fuente ? `<a href="${h(p.fuente)}" target="_blank" rel="noopener">Ver la referencia</a>` : ''}
-      <div class="fila" style="margin-top:6px">${p.en_cliente ? `<button class="ghost" data-pl-q="${h(p.id)}">Quitar de este cliente</button>` : `<button class="btn" data-pl-a="${h(p.id)}">Agregar a este cliente</button>`}</div></div>`).join('')}`;
+      ${urls[p.video] ? `<video src="${h(urls[p.video])}" controls playsinline preload="metadata" style="width:100%;max-height:70vh;border-radius:10px;background:#000;display:block;margin:6px 0"></video>` : '<p class="muted" style="margin:6px 0">El video llega en la próxima lectura de la computadora.</p>'}
+      <div class="fila" style="margin-top:6px">${p.en_cliente ? `<button class="ghost" data-pl-q="${h(p.id)}">Quitar de este cliente</button>` : `<button class="btn" data-pl-a="${h(p.id)}">Agregar a este cliente</button>`}</div>
+      <details style="margin-top:6px"><summary>Qué va a copiar Alción</summary>${[['Lo que se ve', p.que_veo], ['Para qué sirve', p.objetivo], ['Qué necesito de ti', p.necesita], ['Estructura', p.estructura], ['Sonido', p.sonido], ['Para qué negocios', p.negocios], ['Receta', p.receta]].filter(x => x[1]).map(([k, v]) => `<p style="margin:6px 0"><b>${k}:</b> ${h(v)}</p>`).join('')}${p.fuente ? `<p style="margin:6px 0"><b>Referencia:</b> <a href="${h(p.fuente)}" target="_blank" rel="noopener">${h(p.fuente_nombre || 'ver el original')}</a></p>` : ''}</details></div>`).join('')}`;
   const pedir = async (b, quitar) => {
     const id = quitar ? b.dataset.plQ : b.dataset.plA, p = L.find(x => x.id === id) || {};
     if (quitar && !confirm(`¿Quitar «${p.nombre || id}» de las opciones de diseño de este cliente? Su estilo propio no cambia.`)) return;
@@ -1689,7 +1707,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.0.51';
+const VERSION_APP = '2.0.52';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
