@@ -18,7 +18,7 @@ const P = (CAP && CAP.Plugins) || {};
 const NATIVO = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
 const $ = s => document.querySelector(s);
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { negocios: [], negocio: localStorage.getItem('negocio') || '', vista: 'inicio', usuario: null, canal: null, porVoz: false };
+const S = { negocios: [], negocio: localStorage.getItem('negocio') || '', vista: 'ordenes', usuario: null, canal: null, porVoz: false };
 
 function toast(t) { try { Sonidos.por(t); } catch (e) { } const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove('on'), 3200); }
 function hace(f) {
@@ -615,7 +615,7 @@ async function estadoLaptop() {
 }
 
 // ---------- Navegación ----------
-document.querySelector('nav').insertAdjacentHTML('afterbegin', '<button data-v="conversaciones"><i aria-hidden="true">💬</i>Conversaciones</button>');
+// 2.0.54 (Raúl, 11-dic: «quiero solo ver Órdenes»): Hoy, Bandeja y Conversaciones ya no son pestañas; todo vive en Órdenes.
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => mostrar(b.dataset.v));
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-ir]'); if (b) { e.preventDefault(); try { irA(JSON.parse(b.dataset.ir)); } catch (x) { } } });
 $('#b-ajustes').onclick = () => mostrar('ajustes');   // 2.0.11: tuerca siempre a mano
@@ -624,10 +624,11 @@ function mostrar(v) {
   if (S.negociosFallo && !S.negocios.length) return falloNegocios();       // revisión Codex (T11)
   if (S.vista === 'capturar' && v !== 'capturar') S.salioDeAgregar = Date.now();
   if (v === 'capturar' && S.salioDeAgregar && Date.now() - S.salioDeAgregar >= UNA_HORA_UI) { S.agregarQue = 'material'; S.salioDeAgregar = 0; }
+  if (v === 'conversaciones') v = 'ordenes';
   if (v !== 'conversaciones' || S.vista !== v) S.conversacion = null;
   S.vista = v; document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   return ({ conversaciones: () => vConversaciones(), inicio: vInicio, ordenes: vOrdenes, calendario: vCalendario, metricas: vMetricas, bandeja: vBandeja, capturar: vCapturar,
-     ajustes: vAjustes, usuarios: vUsuarios, plataforma: S.yo.rol === 'fundador' ? vPlataforma : vAjustes }[v] || vInicio)();
+     ajustes: vAjustes, usuarios: vUsuarios, plataforma: S.yo.rol === 'fundador' ? vPlataforma : vAjustes }[v] || vOrdenes)();
 }
 
 let revisionConversaciones = 0;
@@ -778,7 +779,7 @@ function cajaOrden() {
   // 2.0.15 (pedido de Raúl): una línea dice a quién le hablas y en qué tema; Enviar fijo debajo del micrófono
   const r = S.respondiendo && S.respondiendo.negocio === S.negocio ? S.respondiendo : null;
   return `<div class="card caja-orden"><div class="o-contexto peq" id="o-para">Para <b>Alción</b> · ${h(nombreNegocio(S.negocio))}${r ? `<span class="o-resp">↩ Respondiendo a «${h(r.titulo)}» <button class="x" id="o-noresp" aria-label="Quitar">✕</button></span>` : ''}</div>
-    <div class="orden"><textarea id="o-texto" class="caja-crece" rows="2" placeholder="${r ? (r.permiso ? 'Escribe «sí», «no» o tu respuesta para ese tema…' : 'Escribe tu respuesta para ese tema…') : 'Dile a Alción: «haz…», «corrige…»'}"></textarea>
+    <div class="orden"><textarea id="o-texto" class="caja-crece" rows="1" placeholder="${r ? (r.permiso ? 'Escribe «sí», «no» o tu respuesta para ese tema…' : 'Escribe tu respuesta para ese tema…') : 'Dile a Alción: «haz…», «corrige…»'}"></textarea>
     <div class="o-botones"><button class="mic" id="o-mic" aria-label="Dictar">🎙</button><button class="btn enviar" id="o-enviar" aria-label="Enviar">➤</button></div></div></div>`;
 }
 const enviosOrden = new Map();
@@ -961,7 +962,7 @@ function tituloCorto(t) {
 // 2.0.53 (Raúl, 10-dic): mientras Alción no contesta, un aviso automático (el único permitido) que da certeza de que
 // el mensaje llegó y de que ella lo va a responder. La respuesta en sí siempre la escribe Alción.
 function avisoEspera(o) {
-  if (o.respuesta || !['nueva', 'en_cola', 'en_curso'].includes(o.estado)) return `<b>${h(estadoOrden(o))}</b>`;
+  if (o.respuesta || !['nueva', 'en_cola', 'en_curso'].includes(o.estado)) { const e = estadoOrden(o); return e ? `<div class="peq muted" style="margin-bottom:4px">${h(e)}</div>` : ''; }
   const t = o.estado === 'nueva'
     ? (S.laptopViva ? '📨 Tu mensaje ya llegó. Un momento: Alción lo va a leer y te contesta.' : '📨 Tu mensaje ya llegó a la nube. Alción lo lee y te contesta en cuanto se prenda la computadora.')
     : o.estado === 'en_cola' ? `📥 Alción ya tiene tu mensaje. Te contesta en cuanto termine lo que está haciendo. <span class="muted">(${h(rotuloCola(o))})</span>`
@@ -1232,7 +1233,7 @@ function estadoOrden(o, nueva = false) {
   if (o.estado === 'en_curso') return 'En curso' + (o.paso ? ' · ' + o.paso : '');
   if (o.estado === 'error') return 'Error';
   if (o.estado === 'cancelada') return 'Cancelada' + (o.motivo ? ' · ' + o.motivo : '');
-  return nueva ? 'Respuesta nueva' : 'Respondida';
+  return nueva ? 'Respuesta nueva' : '';   // 2.0.54 (Raúl): sin «Respondida» pegado al mensaje
 }
 async function consultarTema(id, negocio, antes) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
@@ -1260,13 +1261,35 @@ function marcarTurnosVistos(os) {
     () => ids.forEach(id=>turnosVistos.delete(id)));
 }
 async function vOrdenes() {
-  const m = $('#vista'), primera = !$('#o-lista'); if (!primera) ponerCaja(); else m.innerHTML = cajaOrden() + '<div id="o-lista"><p class="vacio">Cargando…</p></div>'; activarOrden(vOrdenes);
+  const m = $('#vista'), primera = !$('#o-lista'); if (!primera) ponerCaja(); else m.innerHTML = '<div id="o-otros"></div>' + cajaOrden() + '<div id="o-lista"><p class="vacio">Cargando…</p></div>'; activarOrden(vOrdenes);
+  pintarOtros().catch(() => { });
   await pintarOrdenes();
   const urgente = primera && !S.destino && document.querySelector('#o-lista details.hilo[open] [data-aqui]');
   if (urgente) Temas.irA(urgente.closest('details'));
 }
 // 2.0.17 (Raúl: «titila mientras piensa, parece un error»): al refrescar solo se reemplaza la lista, ya cargada,
 // y los temas abiertos siguen abiertos. Antes se borraba y redibujaba toda la pantalla cada 8 segundos.
+// 2.0.54: lo mejor de Hoy y Bandeja, arriba de Órdenes: qué otros clientes esperan tu sí y las propuestas de Alción.
+async function pintarOtros() {
+  const z = $('#o-otros'); if (!z) return;
+  const [ap, rs, pr, sueltos] = await Promise.all([
+    sb.from('aprobaciones').select('negocio').eq('estado', 'esperando'),
+    sb.from('resultados').select('negocio').eq('estado', 'por_aprobar').limit(200),
+    sb.from('propuestas').select('negocio').eq('estado', 'por_decidir').limit(100),
+    // los permisos sin tema (no nacieron de una orden) también se ven aquí, para que nada quede escondido
+    sb.from('aprobaciones').select('*').eq('estado', 'esperando').eq('negocio', S.negocio).is('orden', null)]);
+  const cuenta = {};
+  for (const x of [...(ap.data || []), ...(rs.data || [])]) if (x.negocio) cuenta[x.negocio] = (cuenta[x.negocio] || 0) + 1;
+  const propias = (pr.data || []).filter(x => x.negocio === S.negocio).length;
+  const otros = S.negocios.filter(n => n.id !== S.negocio && cuenta[n.id]);
+  if (!$('#o-otros')) return;
+  z.innerHTML = (otros.length ? `<div class="otros-fila">${otros.map(n => `<button class="otro-chip" data-otro="${h(n.id)}" style="--c:${colorNeg(n.id)}">● ${h(n.nombre)} · ${cuenta[n.id]} te ${cuenta[n.id] === 1 ? 'espera' : 'esperan'}</button>`).join('')}</div>` : '')
+    + (propias ? `<button class="ghost otro-prop" data-prop>💡 Alción te propone ${propias} ${propias === 1 ? 'idea' : 'ideas'}</button>` : '')
+    + ((sueltos && sueltos.data) || []).map(x => tarjetaPermiso(x)).join('');
+  activarDecisiones();
+  z.querySelectorAll('[data-otro]').forEach(b => b.onclick = () => { S.negocio = b.dataset.otro; localStorage.setItem('negocio', S.negocio); $('#negocio').value = S.negocio; $('#vista').innerHTML = ''; mostrar('ordenes'); campana(); });
+  const bp = z.querySelector('[data-prop]'); if (bp) bp.onclick = () => { S.vista = 'inicio'; vInicio(); };
+}
 async function pintarOrdenes() {
   const negocio = S.negocio, lista = $('#o-lista'), rev = ++revisionTemas;
   const destino = S.destino?.vista === 'ordenes' ? S.destino : null;
@@ -1336,7 +1359,11 @@ async function pintarOrdenes() {
     const ult = os[0], pagina = paginasTema.get(k), valida = validarTema(k), pide = permisosTema(k), abierto = Temas.abierto(k,valida.length+pide.length);
     if (abierto && pagina) { Temas.visto(k,Temas.firma(os)); marcarTurnosVistos(os); }
     const nueva = Temas.nuevo(k,os);
-    return `<details class="hilo" data-k="${h(k)}" data-dest="o${h(k)}" style="--c:${colorNeg(negocio)}" ${abierto?'open':''}><summary class="hilo-tit">${estrellas(etapa)}<span>${h(titulo)}</span><small class="${nueva?'nuevo':'muted'}">${h(estadoOrden(ult,nueva))}${nueva&&ult.estado!=='lista'?' · Respuesta nueva de un turno anterior':''} · ${hace(ult.creada)}</small></summary>
+    // 2.0.54 (Raúl, 11-dic): lo único bueno de Conversaciones, el avance, vive aquí en Órdenes.
+    let av = null; try { av = resumirConversacion(k, os, [...valida.map(r => ({ clase: 'validar', titulo: r.titulo })), ...pide.map(() => ({ clase: 'permiso' }))]); } catch (e) { }
+    const barra = av && av.faltan ? `<span class="av-mini"><progress max="100" value="${av.porcentaje}"></progress>${av.porcentaje} %${av.faltan.length ? ' · falta ' + h(av.faltan.slice(0, 2).join(' y ')) : ' · completo'}</span>` : '';
+    const pidePinta = valida.length + pide.length ? `<span class="pide-chip">● ${valida.length + pide.length} ${valida.length + pide.length === 1 ? 'cosa espera' : 'cosas esperan'} tu sí</span>` : '';
+    return `<details class="hilo${valida.length + pide.length ? ' con-pedido' : ''}" data-k="${h(k)}" data-dest="o${h(k)}" style="--c:${colorNeg(negocio)}" ${abierto?'open':''}><summary class="hilo-tit">${estrellas(etapa)}<span>${h(titulo)}</span>${pidePinta}${barra}<small class="${nueva?'nuevo':'muted'}">${h(estadoOrden(ult,nueva))}${nueva&&ult.estado!=='lista'?' · Respuesta nueva de un turno anterior':''} · ${hace(ult.creada)}</small></summary>
       ${abierto ? (pagina ? `${(pagina.masPrevias??pagina.mas)?`<button class="ghost" data-anteriores="${h(k)}">Cargar turnos anteriores</button>`:''}${os.slice().reverse().map(burbuja).join('')}` :
         '<p class="muted">No pude cargar el tema. Ciérralo y vuelve a abrirlo.</p>') : ''}
       ${valida.map(r => `<div class="card" data-aqui style="border:1px solid var(--warn,#e6b84c);margin-top:10px"><b>Espera tu validación:</b> ${h(r.titulo || '')}<div class="fila" style="margin-top:8px"><button class="ghost" data-rv="${r.id}" data-d="no">No</button><button class="ghost" data-rv="${r.id}" data-d="cambiar">Cambiar</button><button class="btn" data-rv="${r.id}" data-d="me_gusta">Me gusta</button></div></div>`).join('')}
@@ -1386,9 +1413,12 @@ async function pintarOrdenes() {
 }
 const esResolutor = o => String(o.titulo || '').startsWith('Resolutor');   // 2.0.21: también la de procesos y la que ejecuta
 // 2.0.15: negritas y listas simples en las respuestas (antes se veían los ** sin formato)
+// 2.0.54 (Raúl, 11-dic: «todo corrido pegado»): párrafos, viñetas, títulos y negritas siempre, en cualquier burbuja.
 function mdLigero(t) {
-  return h(t).replace(/\*\*([^*\n]{1,200})\*\*/g, '<b>$1</b>').replace(/(^|\n)[-•] /g, '$1• ').replace(/`([^`\n]{1,120})`/g, '<code>$1</code>')
-    .replace(/(https:\/\/(?:drive|docs)\.google\.com\/[^\s<&]+)/g, '<a href="$1" target="_blank" rel="noopener" style="color:var(--acc)">Ver en Drive ↗</a>');
+  return h(String(t || '').trim()).replace(/\*\*([^*\n]{1,200})\*\*/g, '<b>$1</b>').replace(/(^|\n)#{1,4} ([^\n]+)/g, '$1<b class="md-t">$2</b>')
+    .replace(/(^|\n)\s*[-•*] /g, '$1• ').replace(/`([^`\n]{1,120})`/g, '<code>$1</code>')
+    .replace(/(https:\/\/(?:drive|docs)\.google\.com\/[^\s<&]+)/g, '<a href="$1" target="_blank" rel="noopener" style="color:var(--acc)">Ver en Drive ↗</a>')
+    .replace(/\n{2,}/g, '<span class="md-p"></span>').replace(/\n/g, '<br>');
 }
 
 // ---------- Métricas ----------
@@ -1887,7 +1917,7 @@ function usoPorOrden(u) {
 function vAjustes() {
   // 2.0.40 (5.3): Plataforma vive en Ajustes, como en la computadora (solo fundadores); la barra queda con los mismos nombres
   $('#vista').innerHTML = `${S.yo.rol === 'fundador' ? `<h2>Plataforma</h2><div class="card"><p class="peq muted" style="margin-top:0">Maya, la constructora: su chat, las cuentas y las correcciones de toda la plataforma. Solo para fundadores.</p>
-      <div class="fila"><button class="btn" id="a-plataforma">✧ Abrir Plataforma</button></div></div>` : ''}
+      <div class="fila"><button class="btn" id="a-plataforma">✧ Abrir Plataforma</button><button class="ghost" id="a-bandeja">Historial de correcciones y avisos</button></div></div>` : ''}
     <h2>Correcciones y cambios de la app</h2><div class="card">
       <p class="peq muted" style="margin-top:0">Ideas, cambios o errores de esta app o de CGE (no de un cliente). Llegan directo al constructor, que las aprueba y las convierte en una versión nueva. Aquí ves en qué va cada una.</p>
       <div class="orden"><textarea id="m-texto" rows="3" placeholder="Ej.: quiero crear un cliente nuevo hablando"></textarea><button class="mic" id="m-mic" aria-label="Dictar">🎙</button></div>
@@ -1915,6 +1945,7 @@ function vAjustes() {
       <p class="peq" style="margin-bottom:0"><b>Cómo leer Hoy (2.0.21):</b> ${INFO_BARRA} Lo aprobado que espera turno no te pide nada: vive en Órdenes con su rótulo «Aprobado · en cola · sigue a las…». Lo pospuesto vuelve solo el día que dijiste.</p></div>
     <p class="muted peq">Nada se publica, gasta ni envía sin tu sí. Las claves de las herramientas viven solo en la laptop.</p>`;
   const apl = $('#a-plataforma'); if (apl) apl.onclick = () => mostrar('plataforma');
+  const abd = $('#a-bandeja'); if (abd) abd.onclick = () => mostrar('bandeja');   // 2.0.54: Bandeja ya no es pestaña
   const ate = $('#a-tema'); ate.value = Tema.elegido(); ate.onchange = e => Tema.poner(e.target.value);   // 2.0.40 (5.3)
   $('#a-cambiar').onclick = async () => {
     const c = $('#a-clave').value; if (c.length < 10) return toast('Mínimo 10 caracteres.');
@@ -2125,7 +2156,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.0.54';
+const VERSION_APP = '2.0.55';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;

@@ -38,7 +38,7 @@ nav button.on{color:var(--acc)}
 .media{width:100%;border-radius:12px;margin:8px 0;background:#000;max-height:70vh;object-fit:contain}
 .carrusel{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory}
 .carrusel img{width:82%;flex:none;scroll-snap-align:start;border-radius:12px}
-.respuesta{white-space:pre-wrap;margin-top:8px;font-size:15px}
+.respuesta{margin-top:8px;font-size:15px;line-height:1.45}
 .burbuja-yo{background:var(--panel2);border-radius:14px 14px 4px 14px;padding:10px 12px;margin:6px 0 4px auto;max-width:88%;width:fit-content}
 .burbuja-al{background:var(--card);border:1px solid var(--line);border-radius:14px 14px 14px 4px;padding:10px 12px;margin:4px 0 12px;max-width:94%}
 .kpis{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -282,3 +282,21 @@ nav button[data-v="conversaciones"]{padding-inline:5px}
 #vista .chat-compositor{bottom:calc(70px + env(safe-area-inset-bottom) + var(--teclado,0px))}
 :root[data-teclado] nav{visibility:hidden}
 :root[data-teclado] #vista .chat-compositor{bottom:var(--teclado,0px)}
+.burbuja-al{line-height:1.45}.md-p{display:block;height:10px}.md-t{display:block;margin-top:4px;font-size:15.5px}
+.av-mini{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted,#9aa)}.av-mini progress{width:70px;height:6px}details.hilo.con-pedido{box-shadow:0 0 0 2px var(--warn,#e6b84c);background:color-mix(in srgb,var(--warn,#e6b84c) 10%,var(--card))}.pide-chip{display:inline-block;font-size:12px;font-weight:700;color:#201600;background:var(--warn,#e6b84c);border-radius:999px;padding:1px 8px;margin:2px 0}
+.otros-fila{display:flex;gap:6px;overflow-x:auto;margin:2px 0 8px}.otro-chip{flex:none;border:0;border-left:4px solid var(--c);background:color-mix(in srgb,var(--warn,#e6b84c) 22%,var(--card));color:var(--text);border-radius:10px;padding:6px 10px;font-size:13px;font-weight:600}.otro-prop{width:100%;margin:0 0 8px;font-size:13px}
+/* 2.0.54 (Raúl, 11-dic): el cuadro de escribir vive pegado abajo, compacto, con un micrófono pequeño; el teclado lo sube
+   y nunca tapa lo que escribes. La conversación usa todo el alto. */
+.caja-orden{position:fixed;left:6px;right:6px;bottom:calc(60px + env(safe-area-inset-bottom));z-index:8;margin:0;padding:6px 8px;box-shadow:0 -6px 18px #0009}
+html[data-teclado] .caja-orden{bottom:var(--teclado,0px)}
+html[data-teclado] nav{visibility:hidden}
+.caja-orden .o-contexto{margin:0 2px 4px;font-size:11.5px}
+.caja-orden .orden{gap:6px;align-items:flex-end}
+.caja-orden .orden textarea{min-height:40px;max-height:30vh;padding:8px 10px;font-size:15px}
+.caja-orden .o-botones{flex-direction:row;gap:6px;align-items:center}
+.caja-orden .mic{width:34px;height:34px;font-size:16px;border:0;background:transparent}
+.caja-orden .btn.enviar{width:40px;height:40px;font-size:17px}
+#o-lista,#i-espera{padding-bottom:150px}
+/* tarjetas más compactas (Luis: «todo más pequeño») */
+details.hilo{padding:8px 10px;margin:6px 0}
+.burbuja-al,.burbuja-yo{padding:8px 10px;margin:3px 0 8px}
