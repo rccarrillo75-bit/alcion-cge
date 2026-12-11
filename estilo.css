@@ -51,7 +51,7 @@ nav button.on{color:var(--acc)}
 .lista-clientes{display:flex;flex-direction:column;gap:6px;margin:8px 0 10px}
 .lista-clientes button{text-align:left}
 .lista-clientes button.on{border-color:var(--acc);color:var(--acc)}
-dialog{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:18px;width:calc(100% - 24px);max-width:460px;padding:16px}
+dialog{background:var(--bg);color:var(--text);border:2px solid color-mix(in srgb,var(--acc,#7fd1c7) 70%,var(--line));box-shadow:0 0 0 1px #ffffff14,0 18px 60px #0009;border-radius:18px;width:calc(100% - 24px);max-width:460px;padding:16px}
 dialog::backdrop{background:#000a}
 label{font-size:13px;color:var(--muted)}
 #toast{position:fixed;left:12px;right:12px;bottom:calc(86px + env(safe-area-inset-bottom));background:var(--chip);color:var(--text);padding:12px;border-radius:12px;opacity:0;transition:.3s;pointer-events:none;text-align:center}
@@ -251,3 +251,34 @@ header{position:relative}
 :root[data-theme="claro"] .fd-sistema{background:#ebe7fb}
 :root[data-theme="claro"] .sin-conexion{background:#fff4dc}
 :root[data-theme="claro"] dialog{background:var(--panel);color:var(--text)}
+
+.carrusel .lam{position:relative;margin:0;flex:none;width:82%;scroll-snap-align:start}.carrusel .lam img{width:100%}.carrusel .lam figcaption{position:absolute;top:8px;left:8px;background:#000b;color:#fff;font-weight:700;font-size:14px;padding:3px 9px;border-radius:999px}
+/* CONVERSACIONES-ESTILO */
+.conversacion-fila{display:grid;width:100%;gap:6px;text-align:left;color:inherit;cursor:pointer;overflow-wrap:anywhere}
+.conversacion-fila progress{width:100%;height:8px;accent-color:var(--accent,var(--acc,#7fd1c7))}
+.conversacion-fila small{color:var(--muted)}
+.chat-compositor{position:sticky;bottom:var(--teclado,0px);z-index:2;background:var(--panel,var(--bg,#151b20));border:1px solid var(--line);border-radius:12px;padding:10px;margin:10px 0}
+.solicitudes-tema{margin-bottom:8px;max-height:min(44vh,320px);overflow:auto}
+.solicitudes-tema summary{cursor:pointer;color:var(--accent,var(--acc,#7fd1c7));font-weight:700;padding:8px;border:1px solid currentColor;border-radius:8px}
+.caja-crece{min-height:52px;max-height:140px;resize:vertical}
+[data-es-borrador]:not(:focus){border-inline-start:3px solid var(--accent,var(--acc,#7fd1c7))}
+.dialogo-respuesta{box-sizing:border-box;width:min(92vw,520px);max-height:calc(90dvh - var(--teclado,0px));margin:auto auto calc(var(--teclado,0px) + 12px);padding:16px;overflow:auto;background:var(--panel,var(--bg,#151b20));color:inherit;border:1px solid var(--line);border-radius:12px}
+.dialogo-respuesta::backdrop{background:#0008}
+.dialogo-respuesta textarea{display:block;width:100%;margin:8px 0;box-sizing:border-box}
+.acciones-respuesta{display:flex;justify-content:flex-end;gap:8px}
+.galeria-plantillas{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.galeria-plantillas[hidden]{display:none}
+.mini-plantilla{min-width:0;display:grid;align-content:start;gap:6px;padding:6px;overflow-wrap:anywhere;text-align:left}
+.mini-plantilla video,.mini-plantilla>.muted{width:100%;aspect-ratio:4/3;object-fit:cover;background:var(--bg,#111);border-radius:6px;pointer-events:none}
+.mini-plantilla>.muted{display:grid;place-items:center;text-align:center}
+.dia-calendario{padding:8px 0;border-bottom:1px solid var(--line)}
+.dia-calendario summary{cursor:pointer;font-weight:600}
+.pieza-calendario{display:flex;align-items:flex-start;gap:10px;margin:8px 0;overflow-wrap:anywhere}
+.pieza-calendario img{width:64px;height:64px;object-fit:cover;border-radius:8px;flex:none}
+/* FIN-CONVERSACIONES-ESTILO */
+nav{overflow-x:auto}
+nav button{flex:1 0 auto;min-width:62px}
+nav button[data-v="conversaciones"]{padding-inline:5px}
+#vista .chat-compositor{bottom:calc(70px + env(safe-area-inset-bottom) + var(--teclado,0px))}
+:root[data-teclado] nav{visibility:hidden}
+:root[data-teclado] #vista .chat-compositor{bottom:var(--teclado,0px)}
