@@ -1707,7 +1707,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.0.52';
+const VERSION_APP = '2.0.53';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;

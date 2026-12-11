@@ -1,2 +1,2 @@
-const C='cge-v31';self.addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>c.addAll(['./','index.html','app.js','diseno.css','estilo.css','tema.js','guia.js','sonidos.js','instalacion.html','vendor/supabase.js','icono-192.png']))));
+const C='cge-v32';self.addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>c.addAll(['./','index.html','app.js','diseno.css','estilo.css','tema.js','guia.js','sonidos.js','instalacion.html','vendor/supabase.js','icono-192.png']))));
 self.addEventListener('fetch',e=>{if(e.request.method!=='GET'||!e.request.url.startsWith(self.location.origin))return;e.respondWith(fetch(e.request).catch(()=>caches.open(C).then(c=>c.match(e.request))))});
