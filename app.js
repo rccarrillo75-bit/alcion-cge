@@ -232,6 +232,13 @@ function activarMicrofonoRespuesta(zona, campo) {
   if (boton) boton.onclick = () => dictar(campo, boton);
 }
 iniciarBorradores();
+// 2.1 (E5): en la app de Android el teclado puede achicar la página entera (no solo lo visible): entonces innerHeight
+// baja junto con visualViewport y la cuenta de abajo da 0. Se guarda el alto sin teclado (sin nada para escribir con el
+// foco) y, si mientras escribes la página quedó 120 px o más baja, el teclado está abierto: la barra de abajo se esconde.
+let altoSinTeclado = innerHeight;
+const campoDeTexto = e => !!e && (e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && !/^(button|checkbox|radio|file|range|submit)$/i.test(e.type)) || e.isContentEditable);
+addEventListener('resize', () => { if (!campoDeTexto(document.activeElement)) altoSinTeclado = innerHeight; ajustarTeclado(); });
+addEventListener('orientationchange', () => { altoSinTeclado = 0; setTimeout(() => { altoSinTeclado = innerHeight; ajustarTeclado(); }, 400); });
 function ajustarTeclado() {
   const vv = window.visualViewport;
   const campo = document.activeElement;
@@ -242,8 +249,9 @@ function ajustarTeclado() {
     return;
   }
   const alto = Math.max(0, innerHeight - vv.height - vv.offsetTop);
+  const encogida = altoSinTeclado > 0 && altoSinTeclado - innerHeight >= 120;
   raiz.style.setProperty('--teclado', alto + 'px');
-  raiz.toggleAttribute('data-teclado', alto > 0);
+  raiz.toggleAttribute('data-teclado', alto > 0 || encogida);
   const caja = campo.closest('.caja-orden,[data-form-nota]');
   if (caja && caja.getBoundingClientRect().bottom > vv.offsetTop + vv.height - 8) caja.scrollIntoView({ block: 'end' });
 }
@@ -268,13 +276,14 @@ function sinNube(modo) {
 }
 $('#sn-reintentar').onclick = () => location.reload();
 async function iniciar() {
+  await enlaceListo;          // 2.1 (E4): si se llegó por el enlace del correo, primero se pone esa sesión
   const aviso = setTimeout(() => { if ($('#sin-nube').hidden) sinNube('conectando'); }, 1500);
   let r;
   try {
     r = await Promise.race([sb.auth.getSession(),
       new Promise((_, no) => setTimeout(() => no(new Error('tiempo de espera')), ESPERA_NUBE + 15000))]);
-  } catch (e) { clearTimeout(aviso); return sinNube('sin-red'); }
-  clearTimeout(aviso);
+  } catch (e) { clearTimeout(aviso); arrancado = true; return sinNube('sin-red'); }
+  clearTimeout(aviso); arrancado = true;
   const { data, error } = r || {};
   if (data && data.session) { sinNube(null); return abrir(data.session.user); }
   if (errorDeRed(error)) return sinNube('sin-red');
@@ -285,6 +294,7 @@ $('#f-entrar').onsubmit = async e => {
   e.preventDefault(); $('#e-entrar').textContent = '';
   const { data, error } = await sb.auth.signInWithPassword({ email: $('#correo').value.trim(), password: $('#clave').value });
   if (error) { $('#e-entrar').textContent = 'No se pudo entrar: revisa el correo y la contraseña.'; return; }
+  if ((localStorage.getItem(ALTA_PENDIENTE) || '') === String(data.user.email || '').toLowerCase()) { localStorage.setItem(ACCESO_LISTO, '1'); localStorage.removeItem(ALTA_PENDIENTE); }
   $('#entrar').hidden = true; abrir(data.user);
 };
 
@@ -302,13 +312,50 @@ $('#b-olvide').onclick = async () => {
       + 'Ábrelo en este mismo teléfono y toca el enlace: aquí eliges tu contraseña nueva. Si no llega, tu cuenta usa otro correo: '
       + 'prueba con el que usaste al entrar la primera vez.';
 };
-// 2.0.31: al confirmar el correo de la invitación, la página dice qué hacer en vez de quedarse muda
+// 2.1 (E4, encargo: «el enlace del correo abre la app; al entrar, ¡Listo, ya tienes acceso!»). El correo de la
+// invitación vuelve a Alción con la sesión en el enlace: se entra ahí mismo, sin escribir otra vez correo y contraseña.
+// En Android el enlace se abre en el navegador: «Abrir Alción» le pasa la sesión a la app instalada (alcion://acceso).
+// (2.0.31 decía «Tu correo quedó confirmado. Entra con tu correo y tu contraseña».)
+const ACCESO_LISTO = 'cge-acceso-listo', ALTA_PENDIENTE = 'cge-alta-pendiente';
+let enlaceListo = Promise.resolve(null), enlaceUsado = '', arrancado = false;
+function sesionDelEnlace(texto) {
+  const p = new URLSearchParams(String(texto || '').replace(/^[#?]/, ''));
+  return p.get('access_token') ? { access_token: p.get('access_token'), refresh_token: p.get('refresh_token') || '' } : null;
+}
+async function ponerSesionDelEnlace(t) {
+  try {
+    const { data, error } = await sb.auth.setSession(t);
+    if (!error && data && data.session) { localStorage.setItem(ACCESO_LISTO, '1'); localStorage.removeItem(ALTA_PENDIENTE); return data.session; }
+  } catch (e) { }
+  const aviso = $('#e-entrar'); aviso.className = 'bad';
+  aviso.textContent = 'El enlace venció o ya se usó. Entra con tu correo y tu contraseña, o toca «¿Olvidaste tu contraseña?».';
+  return null;
+}
+function accesoListo(usuario) {
+  const v = document.createElement('div');
+  v.className = 'acceso-listo'; v.setAttribute('role', 'status');
+  v.innerHTML = `<i aria-hidden="true">✓</i><div><b>¡Listo, ya tienes acceso!</b><small>${h(usuario && usuario.email ? 'Entraste como ' + usuario.email : 'Bienvenido a Alción')}</small></div>`;
+  document.body.append(v);
+  try { Sonidos.sonar('positivo'); } catch (e) { }
+  setTimeout(() => { v.classList.add('sale'); setTimeout(() => v.remove(), 400); }, 4600);
+}
 if (/type=signup|error_code=/.test(location.hash)) {
-  const ok = /type=signup/.test(location.hash), aviso = $('#e-entrar');
-  aviso.className = ok ? 'ok' : 'bad';
-  aviso.textContent = ok ? 'Tu correo quedó confirmado. Entra con tu correo y tu contraseña.'
-    : 'El enlace venció o ya se usó. Prueba a entrar con tu correo y contraseña, o toca «¿Olvidaste tu contraseña?».';
+  const hash = location.hash.slice(1), t = /type=signup/.test(hash) ? sesionDelEnlace(hash) : null, aviso = $('#e-entrar');
   history.replaceState(null, '', location.pathname);
+  if (t && !NATIVO && /android/i.test(navigator.userAgent)) {
+    const app = `intent://acceso?${hash}#Intent;scheme=alcion;package=lab.cognisium.alcion;S.browser_fallback_url=${encodeURIComponent(location.origin + location.pathname)};end`;
+    const caja = document.createElement('div');          // en lugar del formulario de entrar: no hay que bajar a buscarlo
+    caja.className = 'card enlace-app'; caja.id = 'enlace-app';
+    caja.innerHTML = `<b>¡Listo, tu correo quedó confirmado!</b><p class="peq">Toca «Abrir Alción» y entras directo a la app.</p>
+      <a class="btn" id="e-abrir-app" href="${h(app)}">Abrir Alción</a><button type="button" class="ghost peq" id="e-aqui">Entrar aquí, en el navegador</button>`;
+    $('#f-entrar').before(caja); $('#f-entrar').hidden = true; $('#b-invitacion').hidden = true;
+    $('#e-aqui').onclick = async () => {
+      caja.remove(); $('#f-entrar').hidden = false; $('#b-invitacion').hidden = false;
+      const s = await ponerSesionDelEnlace(t); if (s && !S.usuario) { $('#entrar').hidden = true; abrir(s.user); }
+    };
+  } else if (t) enlaceListo = ponerSesionDelEnlace(t);
+  else if (/type=signup/.test(hash)) { aviso.className = 'ok'; aviso.textContent = 'Tu correo quedó confirmado. Entra con tu correo y tu contraseña.'; }
+  else { aviso.className = 'bad'; aviso.textContent = 'El enlace venció o ya se usó. Prueba a entrar con tu correo y contraseña, o toca «¿Olvidaste tu contraseña?».'; }
 }
 // El enlace del correo vuelve a la app con #type=recovery: se abre la sesión y se pide la contraseña nueva
 (async () => {
@@ -337,12 +384,13 @@ $('#f-invitacion').onsubmit = async e => {
   const { data, error } = await sb.auth.signUp({ email: correo, password: $('#i-clave').value, options: { data: { codigo }, emailRedirectTo: WEB } });
   b.disabled = false; b.textContent = 'Crear mi acceso';
   if (error) { err.textContent = 'No se pudo: revisa que el correo y el código sean exactamente los de la invitación y que no haya vencido (dura 7 días). Si ya tenías acceso, entra con tu contraseña.'; return; }
-  if (data.session) { $('#entrar').hidden = true; return abrir(data.user); }
-  // 2.0.15: si la cuenta ya quedó confirmada, entra directo; si no, explica qué hacer (y que el error del enlace no importa)
+  if (data.session) { localStorage.setItem(ACCESO_LISTO, '1'); $('#entrar').hidden = true; return abrir(data.user); }
+  // 2.0.15: si la cuenta ya quedó confirmada, entra directo; si no, explica qué hacer
   const e2 = await sb.auth.signInWithPassword({ email: correo, password: $('#i-clave').value });
-  if (!e2.error && e2.data.session) { $('#entrar').hidden = true; return abrir(e2.data.user); }
+  if (!e2.error && e2.data.session) { localStorage.setItem(ACCESO_LISTO, '1'); $('#entrar').hidden = true; return abrir(e2.data.user); }
+  localStorage.setItem(ALTA_PENDIENTE, correo);
   err.className = 'ok';
-  err.textContent = 'Tu acceso quedó creado. Abre el correo que te llegó y toca el enlace para confirmar. Si después ves una página de error, no pasa nada: ya quedó confirmado. Vuelve aquí y entra con tu correo y tu contraseña.';
+  err.textContent = 'Tu acceso quedó creado. Te llegó un correo para confirmar: ábrelo en este mismo teléfono y toca el enlace. Te trae de vuelta a Alción y entras directo.';
 };
 
 // ---------- 2.0.13: quién soy (fundador, admin o colaborador) y qué puedo hacer en cada negocio ----------
@@ -419,7 +467,7 @@ const PERMISOS = [
   ['subir', 'Subir material', 'Fotos, videos y notas de voz para el cliente.'],
   ['programar', 'Programar lo aprobado', 'Solo lo que el administrador ya aprobó.'],
   ['meta', 'Ver el gasto de Meta', 'Inversión y costo por resultado de los anuncios.'],
-  ['aprobar', 'Aprobar en tu nombre', 'Publicar, gastar y enviar. Normalmente solo el administrador.']];
+  ['aprobar', 'Aprobar en tu nombre', 'Publicar y pagar algo adicional. Normalmente solo el administrador.']];
 
 async function abrir(usuario) {
   S.usuario = usuario; $('#app').hidden = false;
@@ -430,7 +478,10 @@ async function abrir(usuario) {
   }
   if (S.yo.rol === 'sin_acceso') { $('#vista').innerHTML = `<p class="vacio">${S.yo.motivo === 'sin_cuenta' ? 'Tu usuario todavía no tiene acceso a ningún negocio. Habla con el administrador de tu cuenta.' : 'Tu acceso está pausado. Habla con el administrador de tu cuenta.'}</p>`; return; }
   await cargarNegocios(); escucharCambios(); await pedirPermisoAvisos(); registrarPush(); revisarCompartido(); limpiarAvisos();
-  mostrar(S.vista); estadoLaptop(); insignia(); revisarVersion(); revisarEsquema(); setTimeout(iniciarGuia, 900);
+  Guia.esperar(iniciarGuia());   // 2.1 (E5): antes de la primera guía, saber si ya conoce la app (sin bienvenida)
+  mostrar(S.vista); estadoLaptop(); insignia(); revisarVersion(); revisarEsquema();
+  Guia.saludo();   // 2.1 (E4): «¡Hola! Qué bueno verte…», una vez al día
+  if (localStorage.getItem(ACCESO_LISTO)) { localStorage.removeItem(ACCESO_LISTO); accesoListo(usuario); }   // 2.1 (E4): la primera entrada
   if (P.LocalNotifications && P.LocalNotifications.addListener && !S.oyeAvisos) {   // 2.0.21: tocar el aviso lleva al lugar exacto
     S.oyeAvisos = true;
     P.LocalNotifications.addListener('localNotificationActionPerformed', a => irA(a && a.notification && a.notification.extra && a.notification.extra.destino));
@@ -457,7 +508,7 @@ async function cargarNegocios() {
   if (!S.negocios.find(n => n.id === S.negocio)) S.negocio = (S.negocios[0] || {}).id || '';
   $('#negocio').innerHTML = (S.negocios.map(n => `<option value="${h(n.id)}">${h(n.nombre)}</option>`).join('') || '<option value="">Sin negocios todavía</option>')
     + (esAdmin() ? '<option value="__nuevo">＋ Nuevo cliente…</option>' : '');   // 2.0.13: crear negocios es del administrador
-  $('#negocio').value = S.negocio;
+  $('#negocio').value = S.negocio; pintarClientePill();
   return true;
 }
 function falloNegocios() {
@@ -480,6 +531,9 @@ async function campana() {
     const [ap, rs] = await Promise.all([sb.from('aprobaciones').select('negocio').eq('estado', 'esperando'),
       sb.from('resultados').select('negocio').eq('estado', 'por_aprobar').limit(200)]);
     const cuenta = {};
+    const todos = {};
+    for (const x of [...(ap.data || []), ...(rs.data || [])]) if (x.negocio) todos[x.negocio] = (todos[x.negocio] || 0) + 1;
+    S.esperaPorCliente = todos; pintarClientePill();
     for (const x of [...(ap.data || []), ...(rs.data || [])]) if (x.negocio && x.negocio !== S.negocio) cuenta[x.negocio] = (cuenta[x.negocio] || 0) + 1;
     const ids = Object.keys(cuenta).filter(id => S.negocios.find(n => n.id === id)), total = ids.reduce((a, id) => a + cuenta[id], 0);
     c.hidden = !total; c.textContent = `🔔 ${total}`; c.title = 'Hay cosas esperando en otros clientes';
@@ -493,6 +547,40 @@ $('#negocio').onchange = e => {
   S.negocio = e.target.value; localStorage.setItem('negocio', S.negocio); $('#vista').innerHTML = ''; mostrar(S.vista); campana(); estadoLaptop().catch(() => { });
 };
 $('#campana').onclick = () => { const l = $('#camp-lista'); l.hidden = !l.hidden; };
+// 2.1 (E2, Raúl: «cuando despliego para elegir un cliente se ve muy básico»): la lista nativa queda escondida (la usan
+// los avisos y las pruebas) y arriba se ve una píldora con el color del cliente. Al tocarla sube una hoja con cada cliente,
+// su color y lo que te espera en él.
+function pintarClientePill() {
+  const sel = $('#negocio'); if (!sel) return;
+  let b = $('#cliente-pill');
+  if (!b) {
+    b = document.createElement('button'); b.id = 'cliente-pill'; b.className = 'cliente-pill'; b.type = 'button';
+    b.setAttribute('aria-haspopup', 'dialog'); sel.after(b); sel.classList.add('sel-oculto'); sel.tabIndex = -1;
+    b.onclick = abrirClientes;
+  }
+  const n = S.negocios.find(x => x.id === S.negocio), otros = Object.entries(S.esperaPorCliente || {}).filter(([id]) => id !== S.negocio && S.negocios.some(x => x.id === id)).reduce((a, [, v]) => a + v, 0);
+  b.style.setProperty('--c', n ? colorNeg(n.id) : 'var(--muted)');
+  b.innerHTML = `<i class="cp-punto"></i><span class="cp-nom">${h(n ? n.nombre : (S.negociosFallo ? 'Sin conexión' : 'Elegir cliente'))}</span>${otros ? `<span class="cp-otros" title="Te esperan en otros clientes">${otros}</span>` : ''}<span class="cp-flecha">▾</span>`;
+  b.setAttribute('aria-label', 'Cliente: ' + (n ? n.nombre : 'ninguno') + (otros ? `, ${otros} te esperan en otros clientes` : ''));
+}
+function abrirClientes() {
+  refrescarNegocios();
+  let d = $('#d-clientes');
+  if (!d) { d = document.createElement('dialog'); d.id = 'd-clientes'; d.className = 'hoja'; document.body.append(d);
+    d.addEventListener('click', e => { if (e.target === d) d.close(); }); }
+  const espera = S.esperaPorCliente || {};
+  d.innerHTML = `<div class="hoja-asa"></div><div class="hoja-t">Clientes</div><div class="hoja-lista">`
+    + S.negocios.map(n => `<button class="hoja-cli${n.id === S.negocio ? ' on' : ''}" data-elegir="${h(n.id)}" style="--c:${colorNeg(n.id)}"><i class="cp-punto"></i><span class="hc-nom">${h(n.nombre)}</span>${espera[n.id] ? `<span class="hc-esp">${espera[n.id]} te ${espera[n.id] === 1 ? 'espera' : 'esperan'}</span>` : ''}${n.id === S.negocio ? '<span class="hc-ok">✓</span>' : ''}</button>`).join('')
+    + `</div>${esAdmin() ? '<button class="hoja-nuevo" data-elegir="__nuevo">＋ Nuevo cliente</button>' : ''}`;
+  d.querySelectorAll('[data-elegir]').forEach(b => b.onclick = () => {
+    d.close(); const sel = $('#negocio'), id = b.dataset.elegir;
+    if (id !== '__nuevo' && id === S.negocio) return;
+    if (id === '__nuevo') { sel.insertAdjacentHTML('beforeend', sel.querySelector('[value="__nuevo"]') ? '' : '<option value="__nuevo"></option>'); }
+    sel.value = id; sel.dispatchEvent(new Event('change'));
+    pintarClientePill();
+  });
+  d.showModal();
+}
 // 2.0.54 (Raúl, 11-dic): el selector no se quedaba viejo: se refresca al tocarlo y al volver a la app.
 let negociosLeidos = 0;
 function refrescarNegocios() { if (Date.now() - negociosLeidos < 15000) return; negociosLeidos = Date.now(); cargarNegocios().catch(() => { }); }
@@ -578,7 +666,8 @@ async function pintarNoche() {
   const uso = (((e.data || {}).uso || {}).cinco_horas || {}).uso || 0, caben = Math.max(1, Math.floor(Math.max(0, 85 - uso) / 12));
   const li = a => '<ul>' + a.slice(0, 3).map(x => `<li>${h(x)}</li>`).join('') + (a.length > 3 ? `<li>y ${a.length - 3} más</li>` : '') + '</ul>';
   b.hidden = false;
-  b.innerHTML = `<b>🌙 Deja la computadora prendida y conectada para que la producción siga.</b><div class="peq">Planificado esta noche:${li(lista.slice(0, caben))}${lista.length > caben ? 'Si alcanza el uso:' + li(lista.slice(caben)) : ''}</div><button class="btn" id="noche-ok">Listo, la dejo prendida</button>`;
+  // 2.1 (E2): una sola línea fina; el plan de la noche se despliega al tocarla
+  b.innerHTML = `<details class="noche-d"><summary>🌙 <b>Esta noche</b> deja la computadora prendida · ${lista.length} en producción</summary><div class="peq">${li(lista.slice(0, caben))}${lista.length > caben ? 'Si alcanza el uso:' + li(lista.slice(caben)) : ''}</div></details><button class="rap si" id="noche-ok">Listo</button>`;
   $('#noche-ok').onclick = () => { localStorage.setItem('noche-lista', dia); b.hidden = true; };
 }
 // 2.0.40 (punto 16): con varias computadoras, el teléfono muestra la que atiende el negocio elegido: la que lo
@@ -598,9 +687,11 @@ async function estadoLaptop() {
   pintarNoche().catch(() => { });
   const data = await leerEquipo();
   const e = $('#laptop');
-  if (!data) { e.textContent = 'Laptop sin conectar'; e.className = 'chip warn'; return; }
+  if (!data) { e.innerHTML = '<span class="chip-largo">Laptop sin conectar</span><span class="chip-corto">Sin conectar</span>'; e.className = 'chip warn'; return; }
   const viva = (Date.now() - new Date(data.ultima_senal).getTime()) < 120000;
-  e.textContent = viva ? (data.estado === 'trabajando' ? 'Laptop trabajando' : 'Laptop lista') : 'Laptop apagada';
+  const est = viva ? (data.estado === 'trabajando' ? 'trabajando' : 'lista') : 'apagada';
+  // 2.1 (revisión E5): en un teléfono angosto dice solo el estado («Apagada»), así el nombre del cliente sale entero
+  e.innerHTML = `<span class="chip-largo">Laptop ${est}</span><span class="chip-corto">${est[0].toUpperCase() + est.slice(1)}</span>`;
   e.className = 'chip ' + (viva ? 'ok' : 'warn');
   e.title = viva ? (data.detalle || '') : `Última señal ${hace(data.ultima_senal)}. Tus órdenes esperan y se hacen al prenderla.`;
   S.laptopViva = viva; S.equipo = data;
@@ -610,26 +701,97 @@ async function estadoLaptop() {
   if (c.uso != null) partes.push(`<span class="${c.uso >= 60 ? 'warn' : ''}">Sesión 5 h: ${c.uso} %${c.renueva ? ' · renueva ' + new Date(c.renueva * 1000).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' }) : ''}</span>`);
   if (w.uso != null) partes.push(`<span class="${w.uso >= 85 ? 'warn' : ''}">Semana: ${w.uso} %</span>`);
   const edadUso = u.fecha ? (Date.now() - new Date(u.fecha).getTime()) / 60000 : null;
-  if (partes.length && edadUso != null) partes.push(`<span class="muted">uso medido ${hace(u.fecha)}</span>`);
-  $('#estado-laptop').innerHTML = viva ? partes.join(' · ') : `<span class="warn">Laptop apagada desde ${hace(data.ultima_senal)}${b.porcentaje != null ? ` (tenía ${b.porcentaje} % de batería${b.cargando ? ', enchufada' : ''})` : ''}. Tus órdenes esperan.</span>`;
+  if (partes.length && edadUso != null && edadUso > 30) partes.push(`<span class="muted">uso medido ${hace(u.fecha)}</span>`);   // 2.1: solo si es viejo (fila corta)
+  let gas = ''; try { gas = gastoHTML(await leerGasto()); } catch (e) { }
+  if (gas) partes.unshift(gas);
+  $('#estado-laptop').innerHTML = viva ? partes.join(' · ') : (gas ? gas + ' · ' : '') + `<span class="warn">Laptop apagada desde ${hace(data.ultima_senal)}${b.porcentaje != null ? ` (tenía ${b.porcentaje} % de batería${b.cargando ? ', enchufada' : ''})` : ''}. Tus órdenes esperan.</span>`;
 }
 
 // ---------- Navegación ----------
 // 2.0.54 (Raúl, 11-dic: «quiero solo ver Órdenes»): Hoy, Bandeja y Conversaciones ya no son pestañas; todo vive en Órdenes.
-document.querySelectorAll('nav button').forEach(b => b.onclick = () => mostrar(b.dataset.v));
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => b.dataset.v === 'ordenes' && S.vista === 'ordenes' && S.chat ? cerrarChat() : mostrar(b.dataset.v));
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-ir]'); if (b) { e.preventDefault(); try { irA(JSON.parse(b.dataset.ir)); } catch (x) { } } });
 $('#b-ajustes').onclick = () => mostrar('ajustes');   // 2.0.11: tuerca siempre a mano
+// 2.1 (E1): cambio de pestaña con movimiento. Lo de antes se apaga en 110 ms (solo opacidad) y lo nuevo entra desde el lado
+// de la pestaña, con las primeras tarjetas escalonadas. Volver a pintar la MISMA pestaña no se anima (los refrescos no destellan).
+// La caja de escribir (.caja-orden) es fija dentro de #vista: nunca se mueve #vista ni lo que la contiene, solo lo demás.
+const ORDEN_PESTANAS = ['inicio', 'ordenes', 'calendario', 'metricas', 'capturar', 'bandeja', 'ajustes', 'usuarios', 'plataforma'];
+const TITULOS = { inicio: 'Alción propone', ordenes: 'Órdenes', calendario: 'Calendario', metricas: 'Crecimiento', capturar: 'Agregar', bandeja: 'Historial', ajustes: 'Ajustes', usuarios: 'Usuarios', plataforma: 'Plataforma' };
+const SEL_ENTRA = '.card,.kpi,details,h2,.vacio,.tema-fila';
+const conMovimiento = () => !document.documentElement.classList.contains('sin-mov');
 function mostrar(v) {
   if (!S.yo || ['sin_perfil', 'sin_acceso'].includes(S.yo.rol)) return;   // 2.0.40: sin perfil no se abre ninguna pantalla
   if (S.negociosFallo && !S.negocios.length) return falloNegocios();       // revisión Codex (T11)
+  pintarClientePill();
   if (S.vista === 'capturar' && v !== 'capturar') S.salioDeAgregar = Date.now();
   if (v === 'capturar' && S.salioDeAgregar && Date.now() - S.salioDeAgregar >= UNA_HORA_UI) { S.agregarQue = 'material'; S.salioDeAgregar = 0; }
   if (v === 'conversaciones') v = 'ordenes';
   if (v !== 'conversaciones' || S.vista !== v) S.conversacion = null;
+  const antes = S.vista, vista = $('#vista'), cambia = v !== antes && vista.childElementCount > 0;
   S.vista = v; document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
-  return ({ conversaciones: () => vConversaciones(), inicio: vInicio, ordenes: vOrdenes, calendario: vCalendario, metricas: vMetricas, bandeja: vBandeja, capturar: vCapturar,
-     ajustes: vAjustes, usuarios: vUsuarios, plataforma: S.yo.rol === 'fundador' ? vPlataforma : vAjustes }[v] || vOrdenes)();
+  moverPastilla();
+  const pintar = () => Promise.resolve(({ conversaciones: () => vConversaciones(), inicio: vInicio, ordenes: vOrdenes, calendario: vCalendario, metricas: vMetricas, bandeja: vBandeja, capturar: vCapturar,
+     ajustes: vAjustes, usuarios: vUsuarios, plataforma: S.yo.rol === 'fundador' ? vPlataforma : vAjustes }[v] || vOrdenes)())
+    .finally(() => { if (S.vista === v) guiaSeccion(v); });   // 2.1 (E5): la guía de la sección, ya pintada la pantalla
+  const tok = S.tokVista = (S.tokVista || 0) + 1;   // un toque rápido después gana: lo que quedó atrás ya no pinta
+  if (!cambia || !conMovimiento()) { ponerTitulo(v, false); limpiarSaliendo(); return pintar(); }
+  const pos = x => Math.max(0, ORDEN_PESTANAS.indexOf(x));
+  $('#app').style.setProperty('--dx', Math.sign(pos(v) - pos(antes)));
+  [...vista.children, $('#titulo-vista')].forEach(e => e.classList.add('saliendo'));
+  return new Promise(r => setTimeout(r, 110)).then(() => {
+    if (tok !== S.tokVista) return;
+    ponerTitulo(v, true); vigilarEntrada();
+    return Promise.resolve(pintar()).finally(limpiarSaliendo);
+  });
 }
+function ponerTitulo(v, anima) {
+  const t = $('#titulo-vista'); if (!t) return;
+  t.textContent = TITULOS[v] || ''; t.hidden = v === 'ordenes' && !!S.chat; t.classList.remove('saliendo', 'esc-in');
+  if (anima && conMovimiento()) { t.style.setProperty('--i', 0); void t.offsetWidth; t.classList.add('esc-in'); }
+}
+// lo que quedó con «saliendo» porque la pantalla nueva solo cambió una parte (p. ej. volver rápido a Órdenes) vuelve a verse
+// 2.1 (E4): la pista escrita (y la voz) de la primera vez en cada lugar; las demás pantallas se explican solas.
+// 2.1 (E5, sugerencia de Luis): cada sección tiene su guía corta; sale la primera vez que llegas y cuando esa sección cambia
+const SECCION_DE = { ordenes: 'ordenes', inicio: 'hoy', calendario: 'calendario', metricas: 'metricas', capturar: 'material', ajustes: 'ajustes' };
+// 2.1 (revisión E5): la guía pregunta si la persona sigue en esa sección; si ya se fue, no sale ni se gasta
+function guiaSeccion(v) { if (SECCION_DE[v] && typeof Guia === 'object') Guia.seccion(SECCION_DE[v], () => S.vista === v); }
+function limpiarSaliendo() { document.querySelectorAll('#vista .saliendo, #titulo-vista.saliendo').forEach(e => e.classList.remove('saliendo')); }
+// durante 1,5 s después del cambio, cada cosa nueva que se pinta en #vista entra escalonada (máximo 10 a la vista)
+let vigiaEntrada = null;
+function vigilarEntrada() {
+  if (vigiaEntrada) { vigiaEntrada.obs.disconnect(); clearTimeout(vigiaEntrada.fin); }
+  const vista = $('#vista');
+  const obs = new MutationObserver(() => { limpiarSaliendo(); entrada(vista); });
+  obs.observe(vista, { childList: true, subtree: true });
+  vigiaEntrada = { obs, fin: setTimeout(() => { obs.disconnect(); vigiaEntrada = null; limpiarSaliendo(); }, 1500) };
+}
+function entrada(vista) {
+  const alto = innerHeight + 40;
+  const nuevos = [...vista.querySelectorAll(':scope > *, ' + SEL_ENTRA)].filter(e => {
+    if (e.dataset.entro || e.classList.contains('caja-orden') || e.querySelector('.caja-orden')) return false;
+    if (e.id === 'o-chat') return true;           // el chat entra entero (se ve desde abajo, por eso no se escalona)
+    if (e.closest('#o-chat')) return false;
+    return e.matches(SEL_ENTRA) ? !e.parentElement.closest(SEL_ENTRA) : !e.querySelector(SEL_ENTRA);
+  });
+  const arriba = nuevos.map(e => e.getBoundingClientRect().top < alto);   // primero se lee todo, después se escribe
+  let n = 0;
+  nuevos.forEach((e, k) => {
+    e.dataset.entro = '1';
+    if (n >= 10 || !arriba[k]) return;   // lo de más abajo aparece sin animar
+    e.style.setProperty('--i', n++); e.classList.add('esc-in');
+  });
+  const caja = vista.querySelector(':scope > .caja-orden:not([data-entro])');
+  if (caja) { caja.dataset.entro = '1'; caja.classList.add('aparece-in'); }   // la caja fija solo se aclara (opacidad), no se mueve
+}
+document.addEventListener('animationend', e => { if (e.animationName === 'entra' || e.animationName === 'aparece') e.target.classList.remove('esc-in', 'aparece-in'); });
+// la pastilla de la barra de abajo se desliza hasta la pestaña elegida (solo transform)
+function moverPastilla() {
+  const nav = document.querySelector('nav'), p = nav && nav.querySelector('.pastilla'); if (!p) return;
+  const on = nav.querySelector('button.on:not([hidden])');
+  nav.classList.toggle('con-pastilla', !!on && on.offsetWidth > 0); if (!on || !on.offsetWidth) return;
+  p.style.setProperty('--pw', on.offsetWidth + 'px'); p.style.setProperty('--px', on.offsetLeft + 'px');
+}
+addEventListener('resize', moverPastilla);
 
 let revisionConversaciones = 0;
 async function vConversaciones() {
@@ -708,13 +870,16 @@ async function vConversaciones() {
       $('#t-enviar').onclick = async e => {
         const texto = campo.value.trim(), boton = e.currentTarget, limpiar = alEnviarCampos(campo);
         if (!texto) return toast('Escribe o dicta tu mensaje.');
-        boton.disabled = true;
+        // 2.0.56 (buzón bc66dcde): el estado de envío vive fuera del botón; un refresco que lo redibuje ya no permite
+        // pulsar otra vez y mandar el mensaje dos veces.
+        if (S.enviandoTema) return;
+        S.enviandoTema = true; boton.disabled = true;
         try {
           const { error } = await enviarOrden(texto, { negocio: tema.negocio, hilo: tema.hilo, titulo: r.nombre.slice(0, 120) });
           if (error) return toast(errorNube(error));
           limpiar(); S.porVoz = false;
           if (S.conversacion === tema) { tema.bajar = true; vConversaciones(); }
-        } catch (e) { toast(errorNube(e)); } finally { boton.disabled = false; }
+        } catch (e) { toast(errorNube(e)); } finally { S.enviandoTema = false; boton.disabled = false; }
       };
     }
     activarDecisiones();
@@ -778,8 +943,9 @@ function cajaOrden() {
   if (!puede('ordenar')) return `<div class="card peq muted">Puedes ver ${h(nombreNegocio(S.negocio))}. Para pedirle cosas a Alción, el administrador debe darte el permiso «Pedir cosas a Alción».</div>`;
   // 2.0.15 (pedido de Raúl): una línea dice a quién le hablas y en qué tema; Enviar fijo debajo del micrófono
   const r = S.respondiendo && S.respondiendo.negocio === S.negocio ? S.respondiendo : null;
-  return `<div class="card caja-orden"><div class="o-contexto peq" id="o-para">Para <b>Alción</b> · ${h(nombreNegocio(S.negocio))}${r ? `<span class="o-resp">↩ Respondiendo a «${h(r.titulo)}» <button class="x" id="o-noresp" aria-label="Quitar">✕</button></span>` : ''}</div>
-    <div class="orden"><textarea id="o-texto" class="caja-crece" rows="1" placeholder="${r ? (r.permiso ? 'Escribe «sí», «no» o tu respuesta para ese tema…' : 'Escribe tu respuesta para ese tema…') : 'Dile a Alción: «haz…», «corrige…»'}"></textarea>
+  const fijo = r && r.fijo;
+  return `<div class="card caja-orden${fijo ? ' en-chat' : ''}">${fijo ? '' : `<div class="o-contexto peq" id="o-para">Para <b>Alción</b> · ${h(nombreNegocio(S.negocio))}${r ? `<span class="o-resp">↩ Respondiendo a «${h(r.titulo)}» <button class="x" id="o-noresp" aria-label="Quitar">✕</button></span>` : ''}</div>`}
+    <div class="orden"><textarea id="o-texto" class="caja-crece" rows="1" placeholder="${fijo ? (r.permiso ? '«Sí», «no» o escribe a Alción…' : 'Escribe a Alción…') : r ? (r.permiso ? '«Sí», «no» o tu respuesta…' : 'Tu respuesta para ese tema…') : 'Pídele algo a Alción…'}"></textarea>
     <div class="o-botones"><button class="mic" id="o-mic" aria-label="Dictar">🎙</button><button class="btn enviar" id="o-enviar" aria-label="Enviar">➤</button></div></div></div>`;
 }
 const enviosOrden = new Map();
@@ -823,7 +989,7 @@ function activarOrden(despues) {
     limpiar();
     if (campo !== $('#o-texto') || negocio !== S.negocio || respuesta !== S.respondiendo) return;
     S.porVoz = false;
-    toast((respuesta ? 'Respuesta enviada a ese tema. ' : '') + (S.laptopViva ? 'La laptop la toma en segundos.' : 'La laptop la hará al prenderse.'));
+    if (!respuesta?.fijo || !S.laptopViva) toast(respuesta?.fijo ? 'Enviado. La laptop lo hace al prenderse.' : (respuesta ? 'Respuesta enviada a ese tema. ' : '') + (S.laptopViva ? 'La laptop la toma en segundos.' : 'La laptop la hará al prenderse.'));
     S.respondiendo = null;
     despues && despues();
   };
@@ -917,7 +1083,7 @@ async function pintarHoy() {
     .sort((a, b) => (b.n.id === S.negocio) - (a.n.id === S.negocio) || (b.ap.length * 100 + b.rs.length * 10 + b.pr.length) - (a.ap.length * 100 + a.rs.length * 10 + a.pr.length));
   // 2.0.34 (Raúl): el cliente en el que estás va ABIERTO arriba (aunque no tenga nada); los demás, CERRADOS abajo con su señal.
   let html = '';
-  if (grupos.length) html += `<details class="info-hoy"><summary>ⓘ <span class="muted peq">Cómo leer Hoy</span></summary><p class="peq">${INFO_BARRA}</p></details>`;
+  if (grupos.length) html += `<details class="info-hoy"><summary>ⓘ <span class="muted peq">Cómo leer esta pantalla</span></summary><p class="peq">${INFO_BARRA}</p></details>`;
   let otrosTit = false;
   for (const g of grupos) {
     const actual = g.n.id === S.negocio;
@@ -1173,7 +1339,7 @@ function activarDecisiones() {
     const limpiar = campo?.dataset?.claveBorrador ? alEnviarCampos(campo) : null;
     const nota = b.dataset.nota === 'enviar' ? campo.value.trim() : null;
     if (b.dataset.nota === 'enviar' && !nota) return toast('Escribe tu nota.');
-    if (si && !confirm('¿Apruebas que Alción lo haga?')) return;
+    if (si && !card.hasAttribute('data-sin-confirmar') && !confirm('¿Apruebas que Alción lo haga?')) return;
     const botones = card.querySelectorAll('button'); botones.forEach(x => x.disabled = true);
     const { data, error } = await sb.from('aprobaciones').update({ estado: si ? 'aprobada' : 'rechazada', nota,
       respondida: new Date().toISOString(), quien: 'teléfono' }).eq('id', id).eq('estado', 'esperando').select();
@@ -1260,156 +1426,266 @@ function marcarTurnosVistos(os) {
   sb.rpc('marcar_vistas', { p_ids: ids }).then(({error}) => { if (error) ids.forEach(id=>turnosVistos.delete(id)); },
     () => ids.forEach(id=>turnosVistos.delete(id)));
 }
+// ---------- Órdenes 2.1 (encargo 2.1, etapa E2) ----------
+// Raúl (11-dic): una lista FINA de chats con los temas de TODOS los clientes mezclados, cada uno con su color, como en la
+// 2.0.50-53 («lanzaditas, flaquitas»). Al tocar uno se abre su chat, como WhatsApp, con «← Órdenes» siempre visible.
+// Lo que espera tu sí (solo producción y programación) es una pregunta amable DENTRO del chat, de una en una («1 de 3»),
+// con respuestas rápidas chicas; al responder, la pregunta y tu respuesta quedan en la conversación.
 async function vOrdenes() {
-  const m = $('#vista'), primera = !$('#o-lista'); if (!primera) ponerCaja(); else m.innerHTML = '<div id="o-otros"></div>' + cajaOrden() + '<div id="o-lista"><p class="vacio">Cargando…</p></div>'; activarOrden(vOrdenes);
+  const m = $('#vista');
+  if (S.chat && (S.chat.negocio !== S.negocio || !S.negocios.some(n => n.id === S.chat.negocio))) S.chat = null;   // cambió el cliente de arriba
+  if (S.chat && S.destino?.vista === 'ordenes' && S.destino.id && S.destino.id !== 'o' + S.chat.k) S.chat = null;   // un aviso lleva a otro tema
+  if (S.chat) S.respondiendo = { hilo: S.chat.k, titulo: S.chat.titulo, negocio: S.chat.negocio, permiso: !!S.chat.pide, fijo: true };
+  else if (S.respondiendo && S.respondiendo.fijo) S.respondiendo = null;
+  const t = $('#titulo-vista'); if (t) t.hidden = !!S.chat;
+  const modo = S.chat ? 'chat:' + S.chat.k : 'lista', primera = m.dataset.modo !== modo || !$(S.chat ? '#o-chat' : '#o-lista');
+  if (primera) {
+    m.dataset.modo = modo;
+    m.innerHTML = S.chat
+      ? `<div class="barra-chat"><button class="atras" id="o-atras">← Órdenes</button><div class="bc-tit"><div class="bc-t">${h(S.chat.titulo)}</div><div class="bc-s" style="--c:${colorNeg(S.chat.negocio)}">${h(nombreNegocio(S.chat.negocio))}</div></div></div>${cajaOrden()}<div id="o-chat"><p class="vacio">Cargando…</p></div>`
+      : `<div id="o-otros"></div>${cajaOrden()}<div id="o-lista"><p class="vacio">Cargando…</p></div>`;
+    if (S.chat) $('#o-atras').onclick = cerrarChat;
+  } else ponerCaja();
+  activarOrden(vOrdenes);
+  if (S.chat) { ajustarBarraChat(); return pintarChat(primera); }
   pintarOtros().catch(() => { });
   await pintarOrdenes();
-  const urgente = primera && !S.destino && document.querySelector('#o-lista details.hilo[open] [data-aqui]');
-  if (urgente) Temas.irA(urgente.closest('details'));
 }
-// 2.0.17 (Raúl: «titila mientras piensa, parece un error»): al refrescar solo se reemplaza la lista, ya cargada,
-// y los temas abiertos siguen abiertos. Antes se borraba y redibujaba toda la pantalla cada 8 segundos.
-// 2.0.54: lo mejor de Hoy y Bandeja, arriba de Órdenes: qué otros clientes esperan tu sí y las propuestas de Alción.
+function ajustarBarraChat() { const c = $('.cabeza'); if (c) document.documentElement.style.setProperty('--alto-cabeza', c.offsetHeight + 'px'); }
+// entrar y salir del chat con el mismo movimiento que las pestañas: entra desde la derecha, vuelve desde la izquierda
+function cambiarModoOrdenes(dx, hacer) {
+  const vista = $('#vista');
+  if (!conMovimiento() || S.vista !== 'ordenes') { hacer(); return vOrdenes(); }
+  const tok = S.tokVista = (S.tokVista || 0) + 1;
+  $('#app').style.setProperty('--dx', dx);
+  [...vista.children, $('#titulo-vista')].forEach(e => e && e.classList.add('saliendo'));
+  return new Promise(r => setTimeout(r, 110)).then(() => {
+    if (tok !== S.tokVista) return;
+    hacer(); ponerTitulo('ordenes', true); vigilarEntrada();
+    return Promise.resolve(vOrdenes()).finally(limpiarSaliendo);
+  });
+}
+function abrirChat(k, negocio, titulo, pide) {
+  if (negocio && negocio !== S.negocio) { S.negocio = negocio; localStorage.setItem('negocio', negocio); $('#negocio').value = negocio; pintarClientePill(); campana(); }
+  S.listaScroll = scrollY;
+  return cambiarModoOrdenes(1, () => { S.chat = { k, negocio: negocio || S.negocio, titulo: titulo || 'Tema', pide: pide || 0 }; Temas.tocar(k, true); temasAbiertos.set(k, S.chat.negocio); });
+}
+function cerrarChat() {
+  const y = S.listaScroll || 0;
+  return Promise.resolve(cambiarModoOrdenes(-1, () => { S.chat = null; })).then(() => scrollTo(0, y));
+}
+// lo de arriba de la lista: las ideas que propone Alción y lo que pregunta sin tema (raro, pero nada queda escondido)
 async function pintarOtros() {
   const z = $('#o-otros'); if (!z) return;
-  const [ap, rs, pr, sueltos] = await Promise.all([
-    sb.from('aprobaciones').select('negocio').eq('estado', 'esperando'),
-    sb.from('resultados').select('negocio').eq('estado', 'por_aprobar').limit(200),
-    sb.from('propuestas').select('negocio').eq('estado', 'por_decidir').limit(100),
-    // los permisos sin tema (no nacieron de una orden) también se ven aquí, para que nada quede escondido
-    sb.from('aprobaciones').select('*').eq('estado', 'esperando').eq('negocio', S.negocio).is('orden', null)]);
-  const cuenta = {};
-  for (const x of [...(ap.data || []), ...(rs.data || [])]) if (x.negocio) cuenta[x.negocio] = (cuenta[x.negocio] || 0) + 1;
-  const propias = (pr.data || []).filter(x => x.negocio === S.negocio).length;
-  const otros = S.negocios.filter(n => n.id !== S.negocio && cuenta[n.id]);
-  if (!$('#o-otros')) return;
-  z.innerHTML = (otros.length ? `<div class="otros-fila">${otros.map(n => `<button class="otro-chip" data-otro="${h(n.id)}" style="--c:${colorNeg(n.id)}">● ${h(n.nombre)} · ${cuenta[n.id]} te ${cuenta[n.id] === 1 ? 'espera' : 'esperan'}</button>`).join('')}</div>` : '')
-    + (propias ? `<button class="ghost otro-prop" data-prop>💡 Alción te propone ${propias} ${propias === 1 ? 'idea' : 'ideas'}</button>` : '')
-    + ((sueltos && sueltos.data) || []).map(x => tarjetaPermiso(x)).join('');
+  const ids = S.negocios.map(n => n.id);
+  const [pr, sueltos] = await Promise.all([
+    sb.from('propuestas').select('negocio').eq('estado', 'por_decidir').in('negocio', ids).limit(100),
+    sb.from('aprobaciones').select('*').eq('estado', 'esperando').in('negocio', ids).is('orden', null).order('creada', { ascending: true })]);
+  if (z !== $('#o-otros') || S.chat) return;
+  const n = (pr.data || []).length;
+  pintarSin(z, (n ? `<button class="chip-idea" data-ver-ideas>💡 Alción te propone ${n} ${n === 1 ? 'idea' : 'ideas'}</button>` : '')
+    // 2.1 (revisión E5, decisión 3): de una en una; «1 de N» avisa que vienen más
+    + (((sueltos && sueltos.data) || []).length ? preguntaPermiso(sueltos.data[0], 1, sueltos.data.length, true) : ''));
   activarDecisiones();
-  z.querySelectorAll('[data-otro]').forEach(b => b.onclick = () => { S.negocio = b.dataset.otro; localStorage.setItem('negocio', S.negocio); $('#negocio').value = S.negocio; $('#vista').innerHTML = ''; mostrar('ordenes'); campana(); });
-  const bp = z.querySelector('[data-prop]'); if (bp) bp.onclick = () => { S.vista = 'inicio'; vInicio(); };
+  const bp = z.querySelector('[data-ver-ideas]'); if (bp) bp.onclick = () => mostrar('inicio');
 }
+// una línea de texto llano para la vista previa de la fila (sin negritas, viñetas ni títulos)
+function vistaPrevia(t) { return String(t || '').replace(/[*#`>_]+/g, '').replace(/^\s*[-•]\s*/gm, '').replace(/\s+/g, ' ').trim().slice(0, 110); }
 async function pintarOrdenes() {
-  const negocio = S.negocio, lista = $('#o-lista'), rev = ++revisionTemas;
+  const lista = $('#o-lista'), rev = ++revisionTemas, ids = S.negocios.map(n => n.id);
+  if (!lista) return;
+  if (!ids.length) { lista.innerHTML = '<p class="vacio">Todavía no hay clientes.</p>'; return; }
   const destino = S.destino?.vista === 'ordenes' ? S.destino : null;
   const [ultimas, validacion, recientes, esperan] = await Promise.all([
-    sb.from('ordenes').select('*').eq('negocio', negocio).order('creada', {ascending:false}).order('id', {ascending:false}).limit(30),
-    sb.from('resultados').select('id,titulo,orden_id').eq('negocio', negocio).eq('estado','por_aprobar').limit(40),
-    sb.from('ordenes').select('*').eq('negocio', negocio).in('estado',['lista','error']).order('terminada',{ascending:false,nullsFirst:false}).limit(15),
-    sb.from('aprobaciones').select('*').eq('negocio', negocio).eq('estado','esperando').order('creada',{ascending:false})]);
-  const vigente = () => lista === $('#o-lista') && negocio === S.negocio && rev === revisionTemas;
+    sb.from('ordenes').select('*').in('negocio', ids).order('creada', {ascending:false}).order('id', {ascending:false}).limit(60),
+    sb.from('resultados').select('id,titulo,orden_id,negocio').in('negocio', ids).eq('estado','por_aprobar').limit(80),
+    sb.from('ordenes').select('*').in('negocio', ids).in('estado',['lista','error']).order('terminada',{ascending:false,nullsFirst:false}).limit(30),
+    sb.from('aprobaciones').select('*').in('negocio', ids).eq('estado','esperando').order('creada',{ascending:false})]);
+  const vigente = () => lista === $('#o-lista') && !S.chat && rev === revisionTemas;
   if (!vigente()) return;
-  if (ultimas.error) { if (!lista.querySelector('details')) lista.textContent = 'No pude cargar las órdenes.'; return; }
-  const grupos = new Map(), porValidar = validacion.data || [];
+  if (ultimas.error) { if (!lista.querySelector('.tema-fila')) lista.textContent = 'No pude cargar las órdenes.'; return; }
+  const porValidar = validacion.data || [], permisos = esperan && !esperan.error ? (esperan.data || []) : [];
   const filas = [...new Map([...(recientes.data||[]),...(ultimas.data||[])].map(o=>[o.id,o])).values()]
     .sort((a,b)=>b.creada.localeCompare(a.creada)||b.id.localeCompare(a.id));
   const referencias = new Map(filas.map(o=>[o.id,o]));
-  // 2.0.48 (Raúl: «que lo pueda responder en órdenes también»): la tarjeta que espera el sí va dentro de su tema
-  const permisos = esperan && !esperan.error ? (esperan.data || []) : [];
-  const faltan = [...new Set([...porValidar.map(r=>r.orden_id), ...permisos.map(a=>a.orden)].filter(id=>id&&!referencias.has(id)))];
+  const destinoId = destino && (destino.turno || (destino.id?.startsWith('o') ? destino.id.slice(1) : null)
+    || (destino.id?.startsWith('a') ? permisos.find(a => a.id === destino.id.slice(1))?.orden : null)
+    || (destino.id?.startsWith('r') ? porValidar.find(r => r.id === destino.id.slice(1))?.orden_id : null));
+  const faltan = [...new Set([...porValidar.map(r=>r.orden_id), ...permisos.map(a=>a.orden), destinoId].filter(id=>id&&!referencias.has(id)))];
   if (faltan.length) {
-    const {data} = await sb.from('ordenes').select('id,hilo').eq('negocio', negocio).in('id', faltan);
+    const {data} = await sb.from('ordenes').select('id,hilo,negocio,titulo').in('id', faltan);
     for (const o of data || []) referencias.set(o.id,o);
   }
-  const validarTema = k => porValidar.filter(r=>{const o=referencias.get(r.orden_id);return o&&(o.hilo||o.id)===k});
-  const permisosTema = k => permisos.filter(a=>{const o=referencias.get(a.orden);return o&&(o.hilo||o.id)===k});
-  const pendTema = k => validarTema(k).length + permisosTema(k).length;
-  for (const o of filas.filter(o=>!esResolutor(o))) {
-    const k=o.hilo||o.id;if(!grupos.has(k))grupos.set(k,[]);grupos.get(k).push(o);
-  }
-  const abrir = new Set([...grupos.keys()].filter(k=>Temas.abierto(k,pendTema(k))));
-  for (const [k,n] of temasAbiertos) if (n===negocio&&Temas.abierto(k,false)) abrir.add(k);
-  for (const r of [...porValidar.map(r=>r.orden_id), ...permisos.map(a=>a.orden)]) {
-    const o=referencias.get(r);if(o&&Temas.abierto(o.hilo||o.id,true))abrir.add(o.hilo||o.id);
-  }
-  const destinoId = destino?.turno || (destino?.id?.startsWith('o') ? destino.id.slice(1) : null);
-  if (destinoId) abrir.add(destinoId);
-  const paginas = await Promise.all([...abrir].map(async id=>{
-    try{return [id,await consultarTema(id,negocio)];}catch(e){return [id,null];}
-  }));
   if (!vigente()) return;
-  for (const [id,p] of paginas) {
-    if (!p) continue;
-    const previa=paginasTema.get(p.k)||{};
-    p.previas=previa.previas;p.masPrevias=previa.masPrevias;p.fijados=previa.fijados||[];
-    if (id===destinoId) {
-      Temas.tocar(p.k,true);destino.id='o'+p.k;
-      p.fijados=[...p.fijados.filter(o=>o.id!==p.turno.id),p.turno];
-    }
-    paginasTema.set(p.k,p);temasAbiertos.set(p.k,negocio);
-    grupos.set(p.k,turnosDelTema(p));
+  const temaDe = id => { const o = referencias.get(id); return o ? (o.hilo || o.id) : null; };
+  const pend = new Map();
+  for (const id of [...porValidar.map(r => r.orden_id), ...permisos.map(a => a.orden)]) { const k = temaDe(id); if (k) pend.set(k, (pend.get(k) || 0) + 1); }
+  // un aviso que lleva a un tema lo abre directo (el chat), con el turno marcado
+  if (destinoId && temaDe(destinoId)) {
+    const k = temaDe(destinoId), o = referencias.get(k) || referencias.get(destinoId);
+    destino.id = 'o' + k; if (destinoId !== k) destino.turno = destinoId;
+    return abrirChat(k, o.negocio, o.titulo || tituloCorto(o.texto || ''), pend.get(k) || 0);
   }
-  const quien = o => o.origen === 'revisor' ? '🔎 revisor del día' : (o.creado_por && o.creado_por !== S.usuario.id && S.yo.correos[o.creado_por]) ? 'pidió ' + S.yo.correos[o.creado_por] : '';
-  const vistos = o => (o.vista_por || []).filter(u => u !== o.creado_por).length;
-  const burbuja = o => `<div class="burbuja-yo" data-dest="t${h(o.id)}">${o.origen==='voz'?'🎙 ':''}${h(o.texto)}<div class="muted peq">${hace(o.creada)}${quien(o)?' · '+h(quien(o)):''}${vistos(o)?' · visto por '+vistos(o):''}</div></div>
-    <div class="burbuja-al" data-k="respuesta-${h(o.id)}">${avisoEspera(o)}${o.respuesta?`<div class="respuesta">${mdLigero(o.respuesta)}</div>`:''}${accionesCola(o)}</div>`;
-  // 2.0.11: cada tema cerrado como un chat (título, estrellas, en qué va); al tocarlo se despliega la conversación
-  // 2.0.12 (pedido de Raúl): arriba lo que falta; abajo, en «Listo», lo que cerró el circuito (✦✦✦: programado, o
-  // la consulta o corrección ya hecha). Un tema listo vuelve arriba si se le escribe algo nuevo.
+  const grupos = new Map();
+  for (const o of filas.filter(o=>!esResolutor(o))) { const k=o.hilo||o.id; if(!grupos.has(k))grupos.set(k,[]); grupos.get(k).push(o); }
   const etapaDe = os => Math.max(...os.map(o => Math.max(o.etapa || 0, o.estado === 'lista' ? 1 : 0)));
-  const vivoDe = os => ['nueva', 'en_cola', 'en_curso'].includes(os[0].estado);
-  const entradas = [...grupos.entries()];
-
-  const listos = entradas.filter(([, os]) => etapaDe(os) >= 3 && !vivoDe(os)), abiertos = entradas.filter(e => !listos.includes(e));
-  const pintar = lista => lista.map(([k, os], i) => {
-    const raiz = os.find(o => o.id === k) || os[os.length - 1];
+  const temas = [...grupos.entries()].map(([k, os]) => {
+    const raiz = os.find(o => o.id === k) || os[os.length - 1], ult = os[0], pide = pend.get(k) || 0;
     const titulo = raiz.titulo || os.find(o => o.titulo)?.titulo || tituloCorto(raiz.texto);
-    const etapa = Math.max(...os.map(o => Math.max(o.etapa || 0, o.estado === 'lista' ? 1 : 0)));
-    const ult = os[0], pagina = paginasTema.get(k), valida = validarTema(k), pide = permisosTema(k), abierto = Temas.abierto(k,valida.length+pide.length);
-    if (abierto && pagina) { Temas.visto(k,Temas.firma(os)); marcarTurnosVistos(os); }
-    const nueva = Temas.nuevo(k,os);
-    // 2.0.54 (Raúl, 11-dic): lo único bueno de Conversaciones, el avance, vive aquí en Órdenes.
-    let av = null; try { av = resumirConversacion(k, os, [...valida.map(r => ({ clase: 'validar', titulo: r.titulo })), ...pide.map(() => ({ clase: 'permiso' }))]); } catch (e) { }
-    const barra = av && av.faltan ? `<span class="av-mini"><progress max="100" value="${av.porcentaje}"></progress>${av.porcentaje} %${av.faltan.length ? ' · falta ' + h(av.faltan.slice(0, 2).join(' y ')) : ' · completo'}</span>` : '';
-    const pidePinta = valida.length + pide.length ? `<span class="pide-chip">● ${valida.length + pide.length} ${valida.length + pide.length === 1 ? 'cosa espera' : 'cosas esperan'} tu sí</span>` : '';
-    return `<details class="hilo${valida.length + pide.length ? ' con-pedido' : ''}" data-k="${h(k)}" data-dest="o${h(k)}" style="--c:${colorNeg(negocio)}" ${abierto?'open':''}><summary class="hilo-tit">${estrellas(etapa)}<span>${h(titulo)}</span>${pidePinta}${barra}<small class="${nueva?'nuevo':'muted'}">${h(estadoOrden(ult,nueva))}${nueva&&ult.estado!=='lista'?' · Respuesta nueva de un turno anterior':''} · ${hace(ult.creada)}</small></summary>
-      ${abierto ? (pagina ? `${(pagina.masPrevias??pagina.mas)?`<button class="ghost" data-anteriores="${h(k)}">Cargar turnos anteriores</button>`:''}${os.slice().reverse().map(burbuja).join('')}` :
-        '<p class="muted">No pude cargar el tema. Ciérralo y vuelve a abrirlo.</p>') : ''}
-      ${valida.map(r => `<div class="card" data-aqui style="border:1px solid var(--warn,#e6b84c);margin-top:10px"><b>Espera tu validación:</b> ${h(r.titulo || '')}<div class="fila" style="margin-top:8px"><button class="ghost" data-rv="${r.id}" data-d="no">No</button><button class="ghost" data-rv="${r.id}" data-d="cambiar">Cambiar</button><button class="btn" data-rv="${r.id}" data-d="me_gusta">Me gusta</button></div></div>`).join('')}
-      ${pide.map(a => tarjetaPermiso(a, true)).join('')}
-      ${puede('ordenar') ? `<div class="fila acciones-hilo"><button class="ghost" data-responder-hilo="${h(k)}" data-tit="${h(titulo)}"${pide.length ? ' data-pide="1"' : ''}>↩ Responder</button><button class="ghost" data-rapido="que" data-hilo="${h(k)}" data-tit="${h(titulo)}">¿Qué pasó?</button><button class="ghost" data-rapido="termina" data-hilo="${h(k)}" data-tit="${h(titulo)}">Termínalo</button></div>` : ''}</details>`;
-  }).join('');
-  pintarSin($('#o-lista'), `<p class="muted peq" style="margin:4px 2px 8px">✦ entendido · ✦✦ hecho y aprobado · ✦✦✦ programado o terminado</p>`
-    + (abiertos.length ? pintar(abiertos) : (entradas.length ? '<p class="vacio">Nada pendiente: todo está listo.</p>' : '<p class="vacio">Todavía no hay órdenes para este negocio.</p>'))
-    + (listos.length ? `<h2 style="margin-top:22px">✔ Listo (${listos.length})</h2><div class="listos">${pintar(listos)}</div>` : ''));
-  for (const d of lista.querySelectorAll('details.hilo')) {
-    d.open = Temas.abierto(d.dataset.k,pendTema(d.dataset.k));
-    d.querySelector('summary').onclick = () => {
-      const abre=!d.open;Temas.tocar(d.dataset.k,abre);
-      if (abre) temasAbiertos.set(d.dataset.k,negocio);
-      setTimeout(()=>{if(lista===$('#o-lista'))pintarOrdenes()},0);
-    };
+    const vivo = ['nueva', 'en_cola', 'en_curso'].includes(ult.estado);
+    let av = null; try { av = resumirConversacion(k, os, Array.from({ length: pide }, () => ({ clase: 'permiso' }))); } catch (e) { }
+    const conRespuesta = os.find(o => o.respuesta);
+    const linea = vivo && !pide ? (estadoOrden(ult) || 'En curso') : conRespuesta ? vistaPrevia(conRespuesta.respuesta) : vistaPrevia(ult.texto);
+    const cuando = os.reduce((x, o) => [o.creada, o.terminada].filter(Boolean).reduce((a, b) => a > b ? a : b, x), '');
+    return { k, negocio: raiz.negocio || ult.negocio, titulo, pide, vivo, linea, cuando, nuevo: Temas.nuevo(k, os),
+             av: av && av.porcentaje != null ? av.porcentaje : etapaDe(os) * 33, listo: etapaDe(os) >= 3 && !vivo && !pide };
+  }).sort((a, b) => (b.pide > 0) - (a.pide > 0) || b.vivo - a.vivo || b.cuando.localeCompare(a.cuando));
+  S.pendientesPorCliente = {};
+  for (const t of temas) if (t.pide) S.pendientesPorCliente[t.negocio] = (S.pendientesPorCliente[t.negocio] || 0) + t.pide;
+  // cada fila es un tema (data-k), con su barra de avance abajo (encargo 2.1: «barra de avance y lo terminado plegado»)
+  const fila = t => `<button class="tema-fila${t.pide ? ' pide' : ''}${t.nuevo ? ' nuevo' : ''}" data-tema="${h(t.k)}" data-neg="${h(t.negocio)}" data-tit="${h(t.titulo)}" data-pide="${t.pide}" data-k="${h(t.k)}" data-dest="o${h(t.k)}" style="--c:${colorNeg(t.negocio)}">`
+    + `<span class="tf-l1"><span class="tf-tit">${h(t.titulo)}</span><span class="tf-hora">${t.cuando ? h(hace(t.cuando)) : ''}</span></span>`
+    + `<span class="tf-l2"><b>${h(nombreNegocio(t.negocio))}</b><span class="tf-txt">· ${h(t.linea)}</span>${t.pide ? `<span class="tf-pide">${t.pide} te ${t.pide === 1 ? 'espera' : 'esperan'}</span>` : t.vivo ? '<span class="punto-vivo"></span>' : ''}</span>`
+    + (t.listo ? '' : `<span class="tf-av" style="--p:${Math.max(0.04, Math.min(100, t.av) / 100)}"></span>`) + '</button>';
+  const abiertos = temas.filter(t => !t.listo), listos = temas.filter(t => t.listo);
+  const terminadasAbierta = lista.querySelector('details.terminadas')?.open ? ' open' : '';
+  pintarSin($('#o-lista'), (abiertos.length ? abiertos.map(fila).join('') : `<p class="vacio">${temas.length ? 'Nada pendiente: todo está listo.' : (puede('ordenar') ? 'Todavía no hay órdenes. Escríbele a Alción aquí abajo.' : 'Todavía no hay órdenes.')}</p>`)
+    + (listos.length ? `<details class="terminadas"${terminadasAbierta}><summary>Terminadas (${listos.length}) ›</summary>${listos.map(fila).join('')}</details>` : ''));
+  lista.querySelectorAll('[data-tema]').forEach(b => b.onclick = () => abrirChat(b.dataset.tema, b.dataset.neg, b.dataset.tit, Number(b.dataset.pide) || 0));
+}
+// ---------- el chat de un tema ----------
+const piezasChat = new Map();
+function preguntaValidacion(r, n, total) {
+  const cab = `${total > 1 ? `<span class="pq-n">${n} de ${total}</span>` : ''}`;
+  const botones = puede('aprobar', r.negocio)
+    ? `<div class="rapidas"><button class="rap si" data-rv="${h(r.id)}" data-d="me_gusta">Me encanta 👍</button><button class="rap" data-rv="${h(r.id)}" data-d="cambiar">Cambiar algo</button><button class="rap no" data-rv="${h(r.id)}" data-d="no">No</button></div>`
+    : `<p class="peq muted">La aprobación es del administrador: ya le llegó.</p>${puede('ordenar', r.negocio) ? `<div class="rapidas"><button class="rap" data-rv="${h(r.id)}" data-d="cambiar">Pedir un cambio</button></div>` : ''}`;
+  return `<div class="burbuja-al pregunta" data-aqui data-dest="r${h(r.id)}">${cab}<div class="pq-t">¿Te gusta <b>${h(r.titulo || 'esta pieza')}</b>?</div>
+    ${r.detalle ? `<div class="respuesta pq-detalle">${mdLigero(r.detalle)}</div>` : ''}<div class="pq-pieza" data-pieza="${h(r.id)}"></div>${botones}</div>`;
+}
+function preguntaPermiso(a, n, total, suelta = false) {
+  if (a.estado === 'esperando') permisosMostrados.set(a.id, a);
+  const { tema, dice, explica, cmd } = partesPermiso(a.detalle), que = (a.categoria || '') + ' ' + (a.que_hace || ''), publicar = /publica|programa/i.test(que);
+  // plata, envíos y anuncios conservan el «¿seguro?» del teléfono; lo demás se responde con un toque
+  const delicado = /gast|dinero|pago|presupuesto|envi|correo|campa|anunci/i.test(que);
+  return `<div class="burbuja-al pregunta permiso" data-aqui data-dest="a${h(a.id)}"${delicado ? '' : ' data-sin-confirmar'}>${suelta ? `<span class="pq-n">Alción te pregunta · ${h(nombreNegocio(a.negocio))}${total > 1 ? ` · ${n} de ${total}` : ''}</span>${tema ? `<div class="peq muted">Tema: «${h(tema)}»</div>` : ''}` : total > 1 ? `<span class="pq-n">${n} de ${total}</span>` : ''}
+    <div class="pq-t">${dice ? mdLigero(dice) : `¿Le doy? <b>${h(a.que_hace || a.titulo || '')}</b>`}</div>${dice && a.que_hace ? `<div class="peq muted">${h(a.que_hace)}</div>` : ''}
+    ${explica || cmd ? `<details class="pq-mas"><summary>Qué va a hacer</summary>${explica ? `<div class="peq" style="white-space:pre-wrap">${h(explica)}</div>` : ''}${cmd ? `<details class="peq"><summary class="muted">Ver lo que se va a ejecutar (técnico)</summary><div style="white-space:pre-wrap;word-break:break-all">${h(cmd).slice(0, 1200)}</div></details>` : ''}</details>` : ''}
+    <div class="rapidas" data-decision><button class="rap si" data-permiso="${h(a.id)}" data-si="1">${publicar ? 'Sí, ese día' : 'Sí, adelante'}</button><button class="rap" data-nota="abrir">${publicar ? 'Otro día' : 'No, con una nota'}</button><button class="rap no" data-permiso="${h(a.id)}">No</button></div>
+    <div data-form-nota ${notasPermisos.has(a.id) ? '' : 'hidden'}><textarea class="caja-crece" rows="2" maxlength="1000" aria-label="Tu nota para Alción" placeholder="${publicar ? '¿Qué día y a qué hora la prefieres?' : 'Esto no se hace. Escribe qué quieres en su lugar…'}"></textarea><div class="rapidas">${microfonoRespuesta()}<button class="rap si" data-permiso="${h(a.id)}" data-nota="enviar">Enviar</button></div></div></div>`;
+}
+const RESPUESTA_DADA = { me_gusta: 'Me encanta 👍', cambiar: 'Cambiar algo', no: 'No', aprobada: 'Sí, adelante', rechazada: 'No' };
+async function pintarChat(primera) {
+  const c = S.chat, zona = $('#o-chat'), rev = ++revisionTemas; if (!zona || !c) return;
+  const vigente = () => S.chat === c && zona === $('#o-chat') && rev === revisionTemas;
+  let p = null, rs = { data: [] }, ap = { data: [] };
+  try {
+    [p, rs, ap] = await Promise.all([consultarTema(c.k, c.negocio),
+      sb.from('resultados').select('*').eq('negocio', c.negocio).order('creado', { ascending: false }).limit(120),
+      sb.from('aprobaciones').select('*').eq('negocio', c.negocio).order('creada', { ascending: false }).limit(120)]);
+  } catch (e) { if (vigente()) zona.innerHTML = `<p class="vacio">No pude abrir este tema: ${h(errorNube(e))}</p>`; return; }
+  if (!vigente()) return;
+  if (!p) { zona.innerHTML = '<p class="vacio">No encontré este tema. Vuelve a Órdenes.</p>'; return; }
+  const previa = paginasTema.get(p.k) || {};
+  p.previas = previa.previas; p.masPrevias = previa.masPrevias; p.fijados = previa.fijados || [];
+  const d = S.destino?.vista === 'ordenes' && S.destino.turno ? S.destino.turno : null;
+  if (d && !turnosDelTema(p).some(o => o.id === d)) { const { data } = await sb.from('ordenes').select('*').eq('id', d).maybeSingle(); if (data) p.fijados = [...p.fijados, data]; }
+  paginasTema.set(p.k, p);
+  const os = turnosDelTema(p), ids = new Set(os.map(o => o.id));
+  // lo que no está entre los turnos cargados se busca por su tema (puede venir de un turno más viejo)
+  const delTema = x => x && (ids.has(x) || x === c.k);
+  const sueltas = [...new Set([...(rs.data || []).map(r => r.orden_id), ...(ap.data || []).map(a => a.orden)].filter(x => x && !ids.has(x)))];
+  const hiloDe = new Map();
+  if (sueltas.length) { const { data } = await sb.from('ordenes').select('id,hilo').in('id', sueltas); for (const o of data || []) hiloDe.set(o.id, o.hilo || o.id); }
+  if (!vigente()) return;
+  const esDelTema = x => delTema(x) || hiloDe.get(x) === c.k;
+  const res = (rs.data || []).filter(r => esDelTema(r.orden_id)), apr = (ap.data || []).filter(a => esDelTema(a.orden));
+  const valida = res.filter(r => r.estado === 'por_aprobar'), pide = apr.filter(a => a.estado === 'esperando');
+  c.pide = valida.length + pide.length;
+  if (S.respondiendo && S.respondiendo.fijo) S.respondiendo.permiso = !!pide.length;
+  if (primera || Temas.nuevo(c.k, os)) { Temas.visto(c.k, Temas.firma(os)); marcarTurnosVistos(os); }
+  // la conversación en orden: tus mensajes, lo que contestó Alción y las preguntas ya respondidas, con tu respuesta
+  const quien = o => o.origen === 'revisor' ? '🔎 revisor del día' : (o.creado_por && o.creado_por !== S.usuario.id && S.yo.correos[o.creado_por]) ? 'pidió ' + S.yo.correos[o.creado_por] : '';
+  const items = [];
+  for (const o of os) {
+    items.push([o.creada, `<div class="burbuja-yo" data-dest="t${h(o.id)}">${o.origen==='voz'?'🎙 ':''}${h(o.texto)}<span class="msg-hora">${hace(o.creada)}${quien(o) ? ' · ' + h(quien(o)) : ''}</span></div>`]);
+    const resp = avisoEspera(o) + (o.respuesta ? `<div class="respuesta">${mdLigero(o.respuesta)}</div>` : '') + accionesCola(o);
+    if (resp) items.push([o.terminada || o.creada, `<div class="burbuja-al" data-k="respuesta-${h(o.id)}">${resp}</div>`]);
   }
-  lista.querySelectorAll('[data-anteriores]').forEach(b=>b.onclick=async()=>{
-    const k=b.dataset.anteriores,p=paginasTema.get(k),ultimo=(p.previas?.length?p.previas:p.ordenes).at(-1);
-    b.disabled=true;
-    try{
-      const anterior=await consultarTema(k,negocio,ultimo),actual=paginasTema.get(k);
-      actual.previas=[...(actual.previas||[]),...anterior.ordenes];actual.masPrevias=anterior.mas;
-      if(lista===$('#o-lista'))await pintarOrdenes();
-    }catch(e){toast(errorNube(e))}finally{b.disabled=false;}
+  for (const r of res.filter(r => r.estado !== 'por_aprobar')) {
+    piezasChat.set(r.id, r.archivos);
+    items.push([r.creado, `<div class="burbuja-al ya" data-dest="r${h(r.id)}">¿Te gusta <b>${h(r.titulo || 'esta pieza')}</b>?${(r.archivos || []).some(x => x.subido) ? `<details class="ver-pieza" data-pieza-ver="${h(r.id)}"><summary>Ver la pieza</summary><div></div></details>` : ''}</div>`]);
+    if (RESPUESTA_DADA[r.estado]) items.push([r.decidido || r.creado, `<div class="burbuja-yo">${h(RESPUESTA_DADA[r.estado])}${r.comentario ? ': ' + h(r.comentario) : ''}</div>`]);
+  }
+  for (const a of apr.filter(a => a.estado !== 'esperando')) {
+    const { dice } = partesPermiso(a.detalle);
+    items.push([a.creada, `<div class="burbuja-al ya" data-dest="a${h(a.id)}">${dice ? h(vistaPrevia(dice)) : h(a.que_hace || a.titulo || '')}</div>`]);
+    const dijo = a.estado === 'aprobada' && /publica|programa/i.test((a.categoria || '') + ' ' + (a.que_hace || '')) ? 'Sí, ese día' : RESPUESTA_DADA[a.estado];
+    if (dijo) items.push([a.respondida || a.creada, `<div class="burbuja-yo">${h(dijo)}${a.nota ? ': ' + h(a.nota) : ''}</div>`]);
+  }
+  items.sort((x, y) => String(x[0] || '').localeCompare(String(y[0] || '')));
+  // lo que espera tu sí va al final, de una en una: al responder aparece la siguiente
+  const preguntas = [...valida.map(r => ['v', r]), ...pide.map(a => ['p', a])], total = preguntas.length;
+  let pregunta = '';
+  if (total) { const [tipo, x] = preguntas[0]; pregunta = tipo === 'v' ? preguntaValidacion(x, 1, total) : preguntaPermiso(x, 1, total); }
+  const cerca = innerHeight + scrollY >= document.documentElement.scrollHeight - 160;
+  const anteriores = (p.masPrevias ?? p.mas) ? `<button class="rap ver-antes" data-anteriores="${h(c.k)}">Ver mensajes anteriores</button>` : '';
+  const atajos = puede('ordenar', c.negocio) && !total ? `<div class="acciones-chat"><button class="rap" data-rapido="que" data-hilo="${h(c.k)}" data-tit="${h(c.titulo)}">¿En qué va?</button><button class="rap" data-rapido="termina" data-hilo="${h(c.k)}" data-tit="${h(c.titulo)}">Termínalo</button></div>` : '';
+  pintarSin(zona, anteriores + items.map(x => x[1]).join('') + pregunta + atajos);
+  // la pieza que se pregunta se ve grande dentro del chat (carrusel deslizable con «3/6», video o imagen)
+  if (total && preguntas[0][0] === 'v') {
+    const r = preguntas[0][1], caja = zona.querySelector(`[data-pieza="${CSS.escape(r.id)}"]`);
+    if (caja && caja.dataset.lista !== '1') { caja.dataset.lista = '1'; caja.innerHTML = await vistaArchivos(r.archivos); activarCarruseles(caja); }
+  }
+  zona.querySelectorAll('[data-pieza-ver]').forEach(dt => dt.ontoggle = async () => {
+    const div = dt.querySelector('div'); if (!dt.open || div.dataset.lista) return;
+    div.dataset.lista = '1'; div.innerHTML = await vistaArchivos(piezasChat.get(dt.dataset.piezaVer)); activarCarruseles(div);
   });
-  document.querySelectorAll('[data-responder-hilo]').forEach(b => b.onclick = e => {
-    e.preventDefault();
-    S.respondiendo = { hilo: b.dataset.responderHilo, titulo: b.dataset.tit, negocio: S.negocio, permiso: b.dataset.pide === '1' };
-    vOrdenes().then(() => { const t = $('#o-texto'); if (t) { t.focus(); t.scrollIntoView({ block: 'center' }); } });
+  zona.querySelectorAll('[data-anteriores]').forEach(b => b.onclick = async () => {
+    const q = paginasTema.get(c.k), ultimo = (q.previas?.length ? q.previas : q.ordenes).at(-1);
+    b.disabled = true; const y = document.documentElement.scrollHeight - scrollY;
+    try { const ant = await consultarTema(c.k, c.negocio, ultimo), actual = paginasTema.get(c.k); actual.previas = [...(actual.previas || []), ...ant.ordenes]; actual.masPrevias = ant.mas;
+      await pintarChat(false); scrollTo(0, document.documentElement.scrollHeight - y);
+    } catch (e) { toast(errorNube(e)); } finally { b.disabled = false; }
   });
-  document.querySelectorAll('[data-rapido]').forEach(b => b.onclick = async e => {
+  zona.querySelectorAll('[data-rapido]').forEach(b => b.onclick = async e => {
     e.preventDefault();
     const t = b.dataset.tit;
     const texto = b.dataset.rapido === 'que'
       ? `¿Qué pasó con «${t}»? Dime en qué va, qué falta y quién lo tiene que hacer. Si te toca a ti, hazlo.`
       : `Termina «${t}» hasta el final. Lo que falte, hazlo tú; si algo no se puede como se pidió, haz la parte posible y dime cómo completar el resto.`;
     b.disabled = true;
-    const { error } = await enviarOrden(texto, { hilo: b.dataset.hilo, titulo: t.slice(0,120) });
+    const { error } = await enviarOrden(texto, { hilo: b.dataset.hilo, titulo: t.slice(0, 120) });
     b.disabled = false;
     if (error) return toast('No se envió: ' + errorNube(error));
     toast(b.dataset.rapido === 'que' ? 'Le pregunté a Alción por ese tema.' : 'Alción lo termina y te avisa.');
     vOrdenes();
   });
   activarDecisiones();
-  enlazarValidaciones(lista, vOrdenes);
+  enlazarValidaciones(zona, vOrdenes);
+  const destinoTurno = S.destino?.vista === 'ordenes' && S.destino.id === 'o' + c.k;
+  // un aviso que trae a este tema marca el turno pedido (o lo que te espera, o lo último) y se resalta solo eso
+  if (destinoTurno) {
+    const blanco = (S.destino.turno && zona.querySelector(`[data-dest="t${CSS.escape(S.destino.turno)}"]`)) || zona.querySelector('[data-aqui]')
+      || [...zona.querySelectorAll('.burbuja-al,.burbuja-yo')].pop();
+    if (blanco) blanco.dataset.dest = 'o' + c.k;
+  }
+  if (!destinoTurno && (primera || cerca)) { scrollTo(0, document.documentElement.scrollHeight); zona.querySelectorAll('img').forEach(i => i.complete || i.addEventListener('load', () => { if (S.chat === c && innerHeight + scrollY >= document.documentElement.scrollHeight - 400) scrollTo(0, document.documentElement.scrollHeight); }, { once: true })); }
+}
+// carrusel: «3/6» siempre visible, puntos que siguen a la lámina y la lámina centrada al deslizar
+function activarCarruseles(raiz) {
+  raiz.querySelectorAll('.carrusel').forEach(car => {
+    const lams = [...car.querySelectorAll('.lam')]; if (lams.length < 2 || car.dataset.vivo) return;
+    car.dataset.vivo = '1';
+    const puntos = document.createElement('div'); puntos.className = 'puntos-car';
+    puntos.innerHTML = lams.map((_, i) => `<i${i ? '' : ' class="on"'}></i>`).join('');
+    car.after(puntos);
+    let marco = 0;
+    car.addEventListener('scroll', () => { cancelAnimationFrame(marco); marco = requestAnimationFrame(() => {
+      const i = Math.round(car.scrollLeft / Math.max(1, lams[0].offsetWidth + 8));
+      puntos.querySelectorAll('i').forEach((p, k) => p.classList.toggle('on', k === Math.min(i, lams.length - 1)));
+    }); }, { passive: true });
+  });
 }
 const esResolutor = o => String(o.titulo || '').startsWith('Resolutor');   // 2.0.21: también la de procesos y la que ejecuta
 // 2.0.15: negritas y listas simples en las respuestas (antes se veían los ** sin formato)
@@ -1419,6 +1695,24 @@ function mdLigero(t) {
     .replace(/(^|\n)\s*[-•*] /g, '$1• ').replace(/`([^`\n]{1,120})`/g, '<code>$1</code>')
     .replace(/(https:\/\/(?:drive|docs)\.google\.com\/[^\s<&]+)/g, '<a href="$1" target="_blank" rel="noopener" style="color:var(--acc)">Ver en Drive ↗</a>')
     .replace(/\n{2,}/g, '<span class="md-p"></span>').replace(/\n/g, '<br>');
+}
+
+// 2.1 (E3): la pantalla Crecimiento vive en crecimiento.js (la misma en la computadora, dentro de cge.html).
+// 2.1 (E3): la barrita de gasto. Solo quien tiene el permiso «meta»; el dato real es la última semana leída de Meta
+// (nunca un «$0 de hoy» inventado). Tocarla lleva a Crecimiento.
+async function leerGasto() {
+  if (S.yo.legado || !S.negocio || !puede('meta', S.negocio)) return null;
+  const k = S.negocio, cache = (S.gastoCache = S.gastoCache || {})[k];
+  if (cache && Date.now() - cache.t < 600000) return cache.d;
+  const { data, error } = await sb.from('metricas_meta').select('datos,fecha').eq('negocio', k).order('fecha', { ascending: false }).limit(1);
+  const d = !error && data && data[0] ? data[0].datos : null;
+  S.gastoCache[k] = { t: Date.now(), d };
+  return d;
+}
+function gastoHTML(d) {
+  if (!d || d.gasto_usd == null) return '';
+  const rango = d.desde && d.hasta ? `${fechaCrec(d.desde)}–${fechaCrec(d.hasta)}` : '';
+  return `<span class="gasto-mini" data-ir='{"vista":"metricas"}' role="button" title="Lo invertido en anuncios de Meta en la última semana leída">📣 Anuncios US$${num(Math.round(d.gasto_usd))}${rango ? ' (' + h(rango) + ')' : ''}</span>`;
 }
 
 // ---------- Métricas ----------
@@ -1443,62 +1737,69 @@ async function vMetricasPintar(m) {
   const todos = Object.values(ult).map(r => r.datos);
   const suma = k => todos.reduce((a, x) => a + (Number(x[k]) || 0), 0);
   const gasto = todos.reduce((a, x) => a + ((x.meta || {}).gasto_usd || 0), 0), res = todos.reduce((a, x) => a + ((x.meta || {}).resultados || 0), 0);
-  let html = `<h2>${h(nombreNegocio(S.negocio))}</h2>`;
+  // 2.1 (E3): con «crecimiento» la pantalla es Crecimiento; lo de antes queda plegado debajo (reel con reel).
+  const c = d && d.crecimiento;
+  let html = c ? '' : `<h2>${h(nombreNegocio(S.negocio))}</h2>`, cvH = '', scH = '', aeH = '', viejo = '';
   { // 2.0.15 · Cómo vamos: lo primero y lo único que hace falta leer (el detalle queda plegado más abajo)
     const cv = d && d.como_vamos;
-    if (cv) html += `<div class="card como-vamos ${h(cv.semaforo)}" id="m-como"><div class="cv-tit"><span class="semaforo"></span><b>Cómo vamos</b><small class="muted"> · actualizado ${hace((ult[S.negocio] || {}).actualizado)}</small></div>${cv.lineas.map(l => `<p>${h(l)}</p>`).join('')}</div>`;
+    if (cv) cvH = `<div class="card como-vamos ${h(cv.semaforo)}" id="m-como"><div class="cv-tit"><span class="semaforo"></span><b>Cómo vamos</b><small class="muted"> · actualizado ${hace((ult[S.negocio] || {}).actualizado)}</small></div>${cv.lineas.map(l => `<p>${h(l)}</p>`).join('')}</div>`;
   }
   { // 2.0.13: nunca un diagnóstico sin avisar que no se pudo verificar
     const sc = d && d.sin_conexion;
-    if (sc) html += `<div class="card sin-conexion"><b>⚠ ${h(sc.texto)}</b><div class="peq">Lo de abajo puede estar desactualizado: no se pudo comprobar hoy. ${h(sc.detalle || '')}</div></div>`;
+    if (sc) scH = `<div class="card sin-conexion"><b>⚠ ${h(sc.texto)}</b><div class="peq">Lo de abajo puede estar desactualizado: no se pudo comprobar hoy. ${h(sc.detalle || '')}</div></div>`;
   }
-  { // 2.0.19 · Afuera: análisis externo (base y rondas de lunes y jueves). Sin base no se crea contenido.
+  { // 2.0.19 · Afuera → 2.1: «Ideas que tomamos de otros». La competencia nunca se compara con nosotros.
     const ae = d && d.analisis_externo;
-    if (ae && !ae.base) html += `<div class="card sin-conexion" id="m-afuera"><b>🔎 Afuera: falta el análisis base</b><div class="peq">Primero se estudia la competencia, lo que buscan las personas, las tendencias y el lugar. Va primero en la cola${ae.encargado ? ' (ya está encargado en la laptop)' : ''}; mientras tanto el contenido sale igual, marcado con fiabilidad baja (−50 a −70 %).</div></div>`;
-    else if (ae && ae.base) html += `<details class="card" id="m-afuera"><summary><b>🔎 Afuera</b> <small class="muted">· ${ae.tipo === 'base' ? 'análisis base' : 'ronda'} ${hace(ae.ultimo)} · lunes y jueves</small> <span class="ag-ver">Ver ▾</span></summary><div class="peq" style="white-space:pre-wrap;margin-top:8px">${mdLigero(ae.texto || '')}</div></details>`;
+    if (ae && !ae.base) aeH = `<div class="card sin-conexion" id="m-afuera"><b>💡 Ideas que tomamos de otros: falta el primer estudio</b><div class="peq">Primero se estudia la competencia, lo que buscan las personas, las tendencias y el lugar. Va primero en la cola${ae.encargado ? ' (ya está encargado en la laptop)' : ''}; mientras tanto el contenido sale igual, marcado con fiabilidad baja (−50 a −70 %).</div></div>`;
+    else if (ae && ae.base) aeH = `<details class="card" id="m-afuera"><summary><b>💡 Ideas que tomamos de otros</b> <small class="muted">· ${ae.tipo === 'base' ? 'análisis base' : 'ronda'} ${hace(ae.ultimo)} · lunes y jueves</small> <span class="ag-ver">Ver ▾</span></summary><div class="peq" style="white-space:pre-wrap;margin-top:8px">${mdLigero(ae.texto || '')}</div></details>`;
   }
-  if (!d) html += '<p class="vacio">Sin métricas todavía. La laptop las sube cuando lee GoHighLevel y Meta.</p>';
+  if (!d) viejo += '<p class="vacio">Sin métricas todavía. La laptop las sube cuando lee GoHighLevel y Meta.</p>';
   else {
     const crec = d.crecimiento_pct != null ? `${d.crecimiento_pct > 0 ? '+' : ''}${d.crecimiento_pct}%` : `+${num(d.seguidores_nuevos)}`;
-    html += `<div class="kpis">
+    viejo += `<div class="kpis">
       <div class="kpi"><span>Crecimiento</span><b>${crec}</b><span>${d.crecimiento_pct != null ? 'seguidores nuevos vs. semana anterior' : 'seguidores nuevos' + (d.periodo ? ' · ' + h(d.periodo) : '')}</span></div>
       <div class="kpi"><span>Alcance y vistas</span><b>${num(d.alcance)}</b><span>${h(d.periodo || '')}</span></div>
       <div class="kpi"><span>Comentarios</span><b>${num(d.comentarios)}</b><span>${num(d.me_gusta)} me gusta</span></div>
       <div class="kpi"><span>Conversaciones</span><b>${num(d.conversaciones_30d)}</b><span>${d.conversaciones_cambio_pct != null ? (d.conversaciones_cambio_pct > 0 ? '+' : '') + d.conversaciones_cambio_pct + '% vs. mes anterior' : 'últimos 30 días'}</span></div>
-      ${puede('meta') ? `<div class="kpi"><span>Costo por resultado</span><b>${d.meta && d.meta.costo_por_resultado != null ? 'US$' + d.meta.costo_por_resultado : '—'}</b><span>${d.meta ? h(d.meta.tipo_resultado || '') + ' · ' + num(d.meta.resultados) : 'sin campañas leídas'}</span></div>
-      <div class="kpi"><span>Inversión Meta</span><b>${d.meta ? 'US$' + num(d.meta.gasto_usd) : '—'}</b><span>${d.meta ? h(d.meta.desde) + ' a ' + h(d.meta.hasta) : ''}</span></div>` : ''}</div>`;
-    if (d.empuje && (d.empuje.picos || []).length) html += `<div class="card peq">🚀 <b>El algoritmo empujó</b> el ${d.empuje.picos.map(p => `${h(p.dia)} (${num(p.impresiones)} vistas)`).join(', ')}: más del doble del promedio diario (${num(d.empuje.promedio_diario)}).</div>`;
+      ${puede('meta') ? `<div class="kpi"><span>Costo por resultado</span><b>${d.meta && d.meta.costo_por_resultado != null ? 'US$' + num(d.meta.costo_por_resultado) : '—'}</b><span>${d.meta ? h(d.meta.tipo_resultado || '') + ' · ' + num(d.meta.resultados) : 'sin campañas leídas'}</span></div>
+      <div class="kpi"><span>Inversión Meta</span><b>${d.meta ? 'US$' + num(d.meta.gasto_usd) : '—'}</b><span>${d.meta && d.meta.desde ? h(fechaEs(d.meta.desde) + '–' + fechaEs(d.meta.hasta)) : ''}</span></div>` : ''}</div>`;
+    if (d.empuje && (d.empuje.picos || []).length) viejo += `<div class="card peq">🚀 <b>El algoritmo empujó</b> el ${d.empuje.picos.map(p => `${h(p.dia)} (${num(p.impresiones)} vistas)`).join(', ')}: más del doble del promedio diario (${num(d.empuje.promedio_diario)}).</div>`;
     const redes = Object.entries(d.por_red || {}).filter(([, v]) => v.vistas);
     const max = Math.max(1, ...redes.map(([, v]) => v.vistas));
-    if (redes.length) html += '<h2>Vistas por red</h2><div class="card">' + redes.map(([r, v]) => `<div class="barra"><span class="n">${h(r)}</span><span class="b" style="width:${Math.round(v.vistas * 60 / max)}%"></span><span>${num(v.vistas)}</span></div>`).join('') + '</div>';
+    if (redes.length) viejo += '<h2>Vistas por red</h2><div class="card">' + redes.map(([r, v]) => `<div class="barra"><span class="n">${h(nombreRed(r))}</span><span class="b" style="width:${Math.round(v.vistas * 60 / max)}%"></span><span>${num(v.vistas)}</span></div>`).join('') + '</div>';
     // 2.0.40 (sección 6, punto 3): seguidores nuevos por semana y por red, guardados en la nube (igual que la computadora)
     const hs = (d.historia_seguidores || []).slice(-8).reverse(), ss = d.seguidores_semana;
     if (hs.length) {
       const rs = [...new Set(hs.flatMap(s => Object.keys(s.por_red || {})))].sort();
       const nr = r => ({ tiktok: 'TikTok', facebook: 'Facebook', instagram: 'Instagram', youtube: 'YouTube', linkedin: 'LinkedIn' })[r] || r;
       const dm = f => f ? new Date(f + 'T12:00:00Z').toLocaleDateString('es', { day: 'numeric', month: 'short' }) : '';
-      html += `<h2>Seguidores nuevos por semana</h2><div class="card" id="m-semanas"><table style="width:100%;border-collapse:collapse;font-size:14px"><tr><th style="text-align:left">Semana</th><th>Total</th>${rs.map(r => `<th>${h(nr(r))}</th>`).join('')}</tr>${hs.map(s => `<tr><td>del ${h(dm(s.lunes))}</td><td style="text-align:center"><b>${num(s.total)}</b></td>${rs.map(r => `<td style="text-align:center">${num((s.por_red || {})[r])}</td>`).join('')}</tr>`).join('')}</table><div class="muted peq">Cada semana guarda su última lectura de 7 días en la nube.${ss ? ` Frente a los 7 días anteriores: ${ss.cambio > 0 ? '+' : ''}${ss.cambio}.` : ' La diferencia aparece cuando haya una lectura de hace una semana.'}</div></div>`;
+      viejo += `<h2>Seguidores nuevos por semana</h2><div class="card" id="m-semanas"><table style="width:100%;border-collapse:collapse;font-size:14px"><tr><th style="text-align:left">Semana</th><th>Total</th>${rs.map(r => `<th>${h(nr(r))}</th>`).join('')}</tr>${hs.map(s => `<tr><td>del ${h(dm(s.lunes))}</td><td style="text-align:center"><b>${num(s.total)}</b></td>${rs.map(r => `<td style="text-align:center">${num((s.por_red || {})[r])}</td>`).join('')}</tr>`).join('')}</table><div class="muted peq">Cada semana guarda su última lectura de 7 días en la nube.${ss ? ` Frente a los 7 días anteriores: ${ss.cambio > 0 ? '+' : ''}${ss.cambio}.` : ' La diferencia aparece cuando haya una lectura de hace una semana.'}</div></div>`;
     }
     const mp = d.mejor_publicacion;
     const desglose = x => x.puntaje != null ? `💬 ${num(x.comentarios)} · ♥ ${num(x.me_gusta)} · ↗ ${num(x.compartidos)}` : `${num(x.interacciones)} interacciones`;
-    if (mp && (mp.por_formato || []).length) html += `<h2>Lo mejor de cada formato · 30 días</h2><div class="card">${mp.por_formato.map(x => `<div class="ag-i"><b>Mejor ${h(String(x.formato || 'publicación').toLowerCase())}</b> · ${h(x.red)} · ${h(x.fecha)}<div class="peq">${h(x.texto.slice(0, 110))}</div><div class="muted peq">${desglose(x)} · entre ${num(x.comparadas)} de su tipo</div></div>`).join('')}
+    if (mp && (mp.por_formato || []).length) viejo += `<h2>Lo mejor de cada formato · 30 días</h2><div class="card">${mp.por_formato.map(x => `<div class="ag-i"><b>Mejor ${h(String(x.formato || 'publicación').toLowerCase())}</b> · ${h(nombreRed(x.red))} · ${h(fechaEs(x.fecha))}<div class="peq">${h(x.texto.slice(0, 110))}</div><div class="muted peq">${desglose(x)} · entre ${num(x.comparadas)} de su tipo</div></div>`).join('')}
       <details class="peq" style="margin-top:8px"><summary class="muted">Cómo se elige · la mejor de cada red</summary><p class="muted" style="margin:6px 0">${h(mp.criterio)}</p>
         ${(mp.por_red || []).map(x => `<div class="ag-i"><b>${h(x.red)}</b>${x.formato ? ' · ' + h(x.formato) : ''} · ${desglose(x)}<div class="muted">${h(x.texto.slice(0, 90))}</div></div>`).join('')}
         ${(mp.sin_datos || []).length ? `<p class="muted" style="margin:6px 0 0">GoHighLevel no informa interacciones de ${h(mp.sin_datos.join(', '))}: sus comentarios no entran en la comparación.</p>` : ''}</details></div>`;
-    else if (mp && mp.sin_detalle) html += `<h2>Lo mejor de cada formato · 30 días</h2><div class="card peq">${h(mp.texto)}</div>`;
-    else if (mp) html += `<h2>Mejor publicación · 30 días</h2><div class="card"><div class="peq">${h(mp.texto)}</div><div class="muted peq">${h(mp.red)} · ${h(mp.fecha)} · ${desglose(mp)}</div></div>`;
-    if (d.medicion) { try { html += `<details class="card detalle-med" id="m-detalle"><summary><b>Detalle del crecimiento</b> <span class="muted peq">· embudo, escalera de niveles, barra y criterios (lo analiza Alción)</span></summary>${pintarMedicion(d.medicion)}</details>`; } catch (e) { html += `<p class="muted peq">El detalle no se pudo mostrar.</p>`; } }
-    if ((d.sugerencias || []).length) html += `<h2>Optimizaciones sugeridas</h2><div class="card">${d.sugerencias.map(s => `<div style="display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)"><span style="font-size:20px">${{ conectar: '🔗', publicar: '📅', repartir: '⚖️', probar: '🌱', medir: '📊' }[s.tipo] || '💡'}</span><span>${h(s.texto)}</span></div>`).join('')}
+    else if (mp && mp.sin_detalle) viejo += `<h2>Lo mejor de cada formato · 30 días</h2><div class="card peq">${h(mp.texto)}</div>`;
+    else if (mp) viejo += `<h2>Mejor publicación · 30 días</h2><div class="card"><div class="peq">${h(mp.texto)}</div><div class="muted peq">${h(mp.red)} · ${h(mp.fecha)} · ${desglose(mp)}</div></div>`;
+    if (d.medicion) { try { viejo += `<details class="card detalle-med" id="m-detalle"><summary><b>Detalle del crecimiento</b> <span class="muted peq">· embudo, escalera de niveles, barra y criterios (lo analiza Alción)</span></summary>${pintarMedicion(d.medicion)}</details>`; } catch (e) { viejo += `<p class="muted peq">El detalle no se pudo mostrar.</p>`; } }
+    if ((d.sugerencias || []).length) viejo += `<h2>Optimizaciones sugeridas</h2><div class="card">${d.sugerencias.map(s => `<div style="display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)"><span style="font-size:20px">${{ conectar: '🔗', publicar: '📅', repartir: '⚖️', probar: '🌱', medir: '📊' }[s.tipo] || '💡'}</span><span>${h(s.texto)}</span></div>`).join('')}
       <div class="fila" style="margin-top:10px"><button class="ghost" id="m-sug">Que Alción me ayude con esto</button></div></div>`;
-    if (d.vistas_por_publicacion && !d.vistas_por_publicacion.disponible) html += `<details class="peq card"><summary class="muted">¿Y las vistas de cada publicación?</summary><p class="muted" style="margin:6px 0">${h(d.vistas_por_publicacion.por_que)}</p><p class="muted" style="margin:0">${h(d.vistas_por_publicacion.senal)}</p></details>`;
-    html += `<p class="muted peq">${(d.fuentes || []).length ? 'Fuentes: ' + h(d.fuentes.join(' · ')) + '. ' : ''}Actualizado ${hace(ult[S.negocio].actualizado)}.</p>`;
+    if (d.vistas_por_publicacion && !d.vistas_por_publicacion.disponible) viejo += `<details class="peq card"><summary class="muted">¿Y las vistas de cada publicación?</summary><p class="muted" style="margin:6px 0">${h(d.vistas_por_publicacion.por_que)}</p><p class="muted" style="margin:0">${h(d.vistas_por_publicacion.senal)}</p></details>`;
+    viejo += `<p class="muted peq">${(d.fuentes || []).length ? 'Fuentes: ' + h(d.fuentes.join(' · ')) + '. ' : ''}Actualizado ${hace(ult[S.negocio].actualizado)}.</p>`;
   }
-  html += `<h2>Toda la agencia</h2><div class="kpis">
+  const agencia = `<h2>Toda la agencia</h2><div class="kpis">
     <div class="kpi"><span>Seguidores nuevos</span><b>${num(suma('seguidores_nuevos'))}</b><span>${todos.length} negocios</span></div>
     <div class="kpi"><span>Alcance y vistas</span><b>${num(suma('alcance'))}</b><span>últimos 7 días</span></div>
     <div class="kpi"><span>Conversaciones</span><b>${num(suma('conversaciones_30d'))}</b><span>30 días</span></div>
     ${verMeta ? `<div class="kpi"><span>Costo por resultado</span><b>${res ? 'US$' + (gasto / res).toFixed(2) : '—'}</b><span>US$${num(Math.round(gasto))} invertidos</span></div>` : ''}</div>`;
+  if (c) html += scH + pintarCrecimiento(c) + aeH
+    + `<details class="card plegado" id="m-mas"><summary><b>Vistas, seguidores y lo mejor de cada formato</b> <span class="ag-ver">Ver ▾</span></summary>${cvH}${viejo}</details>`
+    + `<details class="card plegado" id="m-agencia"><summary><b>Toda la agencia</b> <span class="ag-ver">Ver ▾</span></summary>${agencia}</details>`;
+  else html += cvH + scH + aeH + viejo + agencia;
   m.innerHTML = html;
+  if (c) { animarCrecimiento(m); Guia.crecimientoActualizado(huellaCrecimiento(c), S.negocio); }   // 2.1 (E4): la voz, solo el día que llega una semana nueva
   const bs = $('#m-sug');
   if (bs) bs.onclick = async () => {
     const lista = (d.sugerencias || []).map(s => '- ' + s.texto).join('\n');
@@ -1517,33 +1818,6 @@ function porProgramarDe(aprob, neg) {
   return [...g.values()].filter(x => x.etapa === 2);
 }
 async function vCalendario() {
-  /* DIAS-CALENDARIO */
-  function urlCalendario(valor) {
-    return typeof valor === 'string' && /^https:\/\//i.test(valor) ? valor : '';
-  }
-  function diasCalendario(piezas) {
-    const dias = new Map();
-    for (const p of piezas) {
-      const dia = String(p.fecha || '').slice(0, 10);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) continue;
-      if (!dias.has(dia)) dias.set(dia, []);
-      dias.get(dia).push(p);
-    }
-    return [...dias].sort(([a], [b]) => a.localeCompare(b)).map(([dia, filas]) => {
-      const nombre = new Date(dia + 'T12:00:00').toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'short' });
-      return `<details class="dia-calendario" data-dia="${dia}" data-k="${dia}"><summary>${h(nombre)} · ${filas.length} ${filas.length === 1 ? 'pieza' : 'piezas'}</summary>
-        ${filas.map(p => {
-          const imagen = urlCalendario(p.miniatura || p.portada || p.imagen), video = urlCalendario(p.video || p.enlace_video);
-          const red = Array.isArray(p.redes) ? p.redes.join(', ') : p.red || p.plataforma;
-          const hora = String(p.fecha).slice(11, 16);
-          const estado = { published: 'Publicada', scheduled: 'Programada', failed: 'Fallida' }[p.estado] || p.estado || 'Programada';
-          return `<div class="pieza-calendario">${imagen ? `<img src="${h(imagen)}" loading="lazy" alt="" onerror="this.remove()">` : ''}
-            <div><b>${h(p.titulo || p.texto || p.copy || p.tipo || 'Pieza')}</b>
-            <div class="muted">${[red, hora, estado].filter(Boolean).map(h).join(' · ')}</div>${video ? `<a href="${h(video)}" target="_blank" rel="noopener noreferrer">Ver video</a>` : ''}</div></div>`;
-        }).join('')}</details>`;
-    }).join('');
-  }
-  /* FIN-DIAS-CALENDARIO */
   const m = $('#vista'); if (!$('#cal')) m.innerHTML = '<div id="cal"><p class="vacio">Cargando calendario…</p></div>';
   const neg = S.negocio;
   const [met, ap, pr] = await Promise.all([
@@ -1554,20 +1828,19 @@ async function vCalendario() {
   const error = met.error || ap.error || pr.error;
   if (error) { caja.innerHTML = `<p class="vacio">${h(errorNube(error))}</p>`; return; }
   const fila = (met.data || [])[0], d = (fila && fila.datos) || {}, ag = d.agenda || {}, pp = porProgramarDe(ap.data, neg);
-  let html = `<h2>Calendario de ${h(nombreNegocio(neg))}</h2>`;
-  html += `<h2>En producción</h2><div class="card">${(pr.data || []).map(o => `<div class="ag-i"><b>${h(o.titulo || tituloCorto(o.texto))}</b><div class="muted peq">${h(estadoOrden(o))}</div></div>`).join('') || '<div class="muted peq">Nada en producción.</div>'}</div>`;
-    const fecha = f => new Date(f.length > 10 ? f + 'Z' : f + 'T12:00:00Z').toLocaleString('es', { weekday: 'short', day: 'numeric', month: 'short', hour: f.length > 10 ? '2-digit' : undefined, minute: f.length > 10 ? '2-digit' : undefined });
-    html += `<details class="card agenda" id="m-agenda" open><summary><span class="ag-n"><b>${ag.programadas_7d != null ? ag.programadas_7d : '—'}</b><small>programadas<br>7 días</small></span>
-      <span class="ag-n ${pp.length ? 'warn' : ''}"><b>${pp.length}</b><small>aprobadas sin<br>programar</small></span><span class="ag-ver">Ver ▾</span></summary>
-      ${ag.falta ? `<p class="peq warn" style="margin:10px 0 0">⚠ ${h(ag.falta)}</p>` : ''}
-      ${pp.length ? `<div class="ag-t">Por programar</div>${pp.map(x => `<div class="ag-i">✦✦ ${h(x.titulo)}${puede('programar') || puede('ordenar') ? ` <button class="ghost peq" data-programar="${h(x.tema)}">Programar</button>` : ''}</div>`).join('')}` : ''}
-      ${ag.publicadas_7d ? `<div class="ag-t">Publicado en 7 días</div><div class="ag-i">${Object.entries(ag.publicadas_7d).map(([r, n]) => `${h(r)}: <b>${n}</b>`).join(' · ')}${d.nativas ? `<div class="muted peq">Incluye ${d.nativas.total} hechas directo en la red (nativas).</div>` : ''}</div>` : ''}
-      <div class="ag-t">Programado${ag.hasta ? ` (hasta ${h(fecha(ag.hasta))})` : ''}</div>
-       ${diasCalendario(ag.proximas || []) || '<div class="muted peq">Nada programado en GoHighLevel.</div>'}
-      ${ag.programadas_14d != null ? `<div class="muted peq" style="margin-top:6px">${ag.programadas_14d} piezas en 14 días (cada pieza cuenta una vez aunque vaya a varias redes).</div>` : ''}</details>`;
-  if (!fila) html += '<p class="vacio">Lo programado y lo publicado llegan cuando la computadora lee GoHighLevel.</p>';
-  else html += `<p class="muted peq">Actualizado ${hace(fila.actualizado)}.</p>`;
+  // 2.1 (E4): la semana deslizable con cada publicación (calendario.js, la misma pantalla de la computadora). Hasta que
+  // la computadora lea GoHighLevel con la 2.1, las piezas salen de las próximas (sin archivos).
+  const piezas = ag.piezas || (ag.proximas || []).map(p => ({ fecha: p.fecha, estado: 'programada', redes: p.redes, formato: p.tipo === 'story' ? 'historia' : null, texto: p.texto }));
+  let html = fila ? `<div class="card cal-card">${pintarCalendario(piezas)}</div>` : '<p class="vacio">Lo programado y lo publicado llegan cuando la computadora lee GoHighLevel.</p>';
+  if (pp.length) html += `<h2>Por programar</h2><div class="card">${pp.map(x => `<div class="ag-i">✦ ${h(x.titulo)}${puede('programar') || puede('ordenar') ? ` <button class="ghost peq" data-programar="${h(x.tema)}">Programar</button>` : ''}</div>`).join('')}</div>`;
+  if (ag.falta) html += `<p class="peq warn" style="margin:8px 4px">${h(ag.falta)}</p>`;
+  html += `<details class="card plegado"><summary><b>En producción</b> <span class="muted peq">· ${(pr.data || []).length}</span></summary>${(pr.data || []).map(o => `<div class="ag-i"><b>${h(o.titulo || tituloCorto(o.texto))}</b><div class="muted peq">${h(estadoOrden(o))}</div></div>`).join('') || '<div class="muted peq">Nada en producción.</div>'}</details>`;
+  const resumen = [ag.programadas_7d != null ? `${ag.programadas_7d} programadas en 7 días` : '',
+    ag.publicadas_7d ? 'publicado en 7 días: ' + Object.entries(ag.publicadas_7d).map(([r, n]) => `${r} ${n}`).join(' · ') : '',
+    d.nativas ? `${d.nativas.total} hechas directo en la red` : ''].filter(Boolean).join(' · ');
+  if (fila) html += `<p class="muted peq" style="margin:8px 4px">${h(resumen)}${resumen ? ' · ' : ''}actualizado ${hace(fila.actualizado)}.</p>`;
   pintarSin(caja, html);
+  activarCalendario(caja, piezas);
   // 2.0.40 (arreglo 4): el pedido nace en la nube (programar_pieza), que revisa el permiso, que la pieza esté aprobada
   // y que no haya otro pedido abierto en ese tema. Sirve con «Programar lo aprobado» o con «Pedir cosas a Alción».
   document.querySelectorAll('[data-programar]').forEach(b => b.onclick = async e => {
@@ -1670,15 +1943,17 @@ async function vCapturar() {
   const m = $('#vista');
   if (!puede('subir')) { m.innerHTML = `<h2>Agregar a ${h(nombreNegocio(S.negocio))}</h2><div class="card peq muted">Para agregar material, libros o competidores a este negocio, el administrador debe darte el permiso «Subir material».</div>`; return; }
   const que = S.agregarQue || 'material';
+  // 2.1 (E4): el cliente se elige ahí mismo («Para»), con su color; tocar otro cambia el cliente de toda la app.
   m.innerHTML = `<h2>Agregar a ${h(nombreNegocio(S.negocio))}</h2>
-    <div class="card"><p class="peq muted" style="margin-top:0">¿Qué quieres agregar?</p>
-    <div class="fila" role="tablist">${[['material', '📷 Material'], ['libro', '📚 Libro o documento'], ['competidor', '🎯 Competidor'], ['plantillas', '🎬 Plantillas']].map(([k, t]) =>
-      `<button role="tab" aria-selected="${k === que}" class="${k === que ? 'btn' : 'ghost'}" data-ag="${k}">${t}</button>`).join('')}</div>
+    <div class="card">${agPara(S.negocios.map(n => ({ id: n.id, nombre: n.nombre, color: colorNeg(n.id) })), S.negocio)}<p class="peq muted" style="margin-top:0">¿Qué quieres agregar?</p>
+    <div class="ag-tabs" role="tablist">${[['material', 'Material'], ['libro', 'Libro'], ['competidor', 'Competidor'], ['plantillas', 'Estilos']].map(([k, t]) =>
+      `<button type="button" role="tab" aria-selected="${k === que}" class="ag-tab" data-ag="${k}">${t}</button>`).join('')}</div>
     <div id="ag-cuerpo" style="margin-top:10px"></div></div>
     <h2>Competidores</h2><div id="ag-comp"><p class="vacio">Cargando…</p></div>
     <h2>Libros y documentos</h2><div id="ag-libros"><p class="vacio">Cargando…</p></div>
     <h2>Enviado</h2><div id="m-lista"></div>`;
   m.querySelectorAll('[data-ag]').forEach(b => b.onclick = () => { S.agregarQue = b.dataset.ag; vCapturar(); });
+  m.querySelectorAll('[data-para]').forEach(b => b.onclick = () => { if (b.dataset.para !== S.negocio) cambiarNegocio(b.dataset.para); });
   const c = $('#ag-cuerpo');
   if (que === 'plantillas') { plantillasTel(c); listasAgregar(); listaCapturas(); return; }
   if (que === 'material') {
@@ -1688,21 +1963,27 @@ async function vCapturar() {
       <textarea id="m-nota" rows="2" style="margin-top:8px" placeholder="Nota para Alción (opcional)"></textarea>
       <input type="file" id="m-in-cam" accept="image/*,video/*" capture="environment" hidden>
       <input type="file" id="m-in" accept="image/*,video/*,audio/*,application/pdf" multiple hidden>
+      <div id="m-subidas" class="sube-lista" aria-live="polite"></div>
       <p class="muted peq">Llega a la carpeta del cliente en la computadora (MATERIAL-DESDE-TELEFONO) y entra al plan. Hasta 48 MB por archivo.</p>`;
     $('#m-foto').onclick = () => $('#m-in-cam').click();
     $('#m-archivo').onclick = () => $('#m-in').click();
+    // 2.1 (E4): cada archivo con su miniatura y su barra de avance; van uno detrás de otro al cliente elegido al tocar.
     const subirTodos = async files => {
-      const campo = $('#m-nota'), nota = campo.value, limpiar = alEnviarCampos(campo);
+      const campo = $('#m-nota'), nota = campo.value, limpiar = alEnviarCampos(campo), neg = S.negocio, caja = $('#m-subidas');
+      const lista = files.map(f => { const fila = agFila(f, f.name); caja.append(fila.el); return [f, fila]; });
       let total = 0;
-      for (const f of files) if (await subirMaterial(f, f.name, nota)) total++;
-      if (total && total === files.length) limpiar();
+      for (const [f, fila] of lista) if (await subirMaterial(f, f.name, nota, neg, fila)) total++;
+      if (total && total === lista.length) limpiar();
+      if (total) toast(total === 1 ? `Listo: entra al plan de ${nombreNegocio(neg)}.` : `Listo: ${total} archivos entran al plan de ${nombreNegocio(neg)}.`);
       listaCapturas();
     };
-    $('#m-in-cam').onchange = e => subirTodos(e.target.files);
-    $('#m-in').onchange = e => subirTodos(e.target.files);
+    const tomar = e => { const fs = [...(e.target.files || [])]; e.target.value = ''; if (fs.length) subirTodos(fs); };
+    $('#m-in-cam').onchange = tomar;
+    $('#m-in').onchange = tomar;
     $('#m-voz').onclick = () => notaDeVoz($('#m-voz'), async blob => {
-      const campo = c.querySelector('#m-nota'), limpiar = alEnviarCampos(campo);
-      if (await subirMaterial(blob, `nota-de-voz-${Date.now()}.webm`, campo.value)) limpiar();
+      const campo = c.querySelector('#m-nota'), limpiar = alEnviarCampos(campo), nombre = `nota-de-voz-${Date.now()}.webm`, fila = agFila(blob, 'Nota de voz');
+      c.querySelector('#m-subidas').append(fila.el);
+      if (await subirMaterial(blob, nombre, campo.value, S.negocio, fila)) limpiar();
       listaCapturas();
     });
   } else if (que === 'libro') {
@@ -1711,12 +1992,14 @@ async function vCapturar() {
       <textarea id="ag-uso" rows="2" maxlength="400" placeholder="Ej.: Solo para explicar la paz."></textarea>
       <div class="fila" style="margin-top:8px"><button class="btn" id="ag-libro">📚 Elegir el archivo y enviar</button></div>
       <input type="file" id="ag-in-libro" accept=".pdf,.doc,.docx,.epub,.txt,.md,.rtf,application/pdf" hidden>
+      <div id="m-subidas" class="sube-lista" aria-live="polite"></div>
       <p class="muted peq">Queda en la carpeta del cliente, en «Referencias de consulta», con su uso anotado. Hasta 48 MB.</p>`;
     $('#ag-libro').onclick = () => { if (!$('#ag-uso').value.trim()) { toast('Primero escribe para qué se usa.'); $('#ag-uso').focus(); return; } $('#ag-in-libro').click(); };
     $('#ag-in-libro').onchange = async e => {
-      const f = e.target.files[0]; if (!f) return;
-      const campo = $('#ag-uso'), limpiar = alEnviarCampos(campo);
-      if (await subirMaterial(f, f.name, `${MARCA_REF} uso: ${campo.value.trim()}`)) { limpiar(); listasAgregar(); listaCapturas(); }
+      const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      const campo = $('#ag-uso'), limpiar = alEnviarCampos(campo), fila = agFila(f, f.name);
+      $('#m-subidas').append(fila.el);
+      if (await subirMaterial(f, f.name, `${MARCA_REF} uso: ${campo.value.trim()}`, S.negocio, fila)) { limpiar(); toast(`Listo: «${f.name}» queda como libro de consulta de ${nombreNegocio(S.negocio)}, con su uso.`); listasAgregar(); listaCapturas(); }
     };
   } else {
     c.innerHTML = `<p class="peq" style="margin-top:0">Una cuenta que hace lo mismo que este cliente. Entra a la lista de abajo y a los análisis de los lunes y jueves.</p>
@@ -1761,11 +2044,12 @@ async function plantillasTel(c) {
   if (!c.isConnected || S.negocio !== neg || S.agregarQue !== 'plantillas') return;
   c.innerHTML = `<p class="peq" style="margin-top:0">Estilos de video para proponer. Mira el video y elige por estilo. Agregar uno suma una <b>opción adicional</b> de diseño: no cambia la identidad, las reglas ni el manual del cliente. «Qué va a copiar Alción» trae el detalle.</p>
     <p class="peq"><b>Estilos de este cliente (${mias.length}):</b> ${mias.map(p => h(p.nombre)).join(' · ') || 'ninguno todavía'}</p>
-    <div class="galeria-plantillas">${L.map(p => `<button class="ghost mini-plantilla" data-plantilla="${h(p.id)}">${miniaturaPlantilla(urls[p.video], p.nombre)}<span>${h(p.nombre)}</span></button>`).join('')}</div><div data-plantilla-grande></div>`;
-  const ficha = p => `<div class="card peq"><button class="ghost" data-plantilla-cerrar>← Volver a las plantillas</button><h3>${h(p.nombre)}</h3>${p.nueva ? ' <span class="muted">· nuevo</span>' : ''}${p.en_cliente ? ' <span class="muted">· en este cliente</span>' : ''}<br><span class="muted">${p.formato === 'vertical' ? '📱 ' : ''}${h(p.categoria || '')}${(p.embudo || []).map(e => ' · ' + h(PL_EMB[e] || e)).join('')} · ${h(p.fiabilidad || '')}${p.material ? ' · ' + h({ 'sin-grabar': 'no grabas nada', 'algo-grabado': 'algo grabado tuyo', 'grabado-cliente': 'se graba contigo' }[p.material] || '') : ''}</span>
-      ${urls[p.video] ? `<video src="${h(urls[p.video])}" controls playsinline preload="metadata" style="width:100%;max-height:70vh;border-radius:10px;background:#000;display:block;margin:6px 0"></video>` : '<p class="muted" style="margin:6px 0">El video llega en la próxima lectura de la computadora.</p>'}
-      <div class="fila" style="margin-top:6px">${p.en_cliente ? `<button class="ghost" data-pl-q="${h(p.id)}">Quitar de este cliente</button>` : `<button class="btn" data-pl-a="${h(p.id)}">Agregar a este cliente</button>`}</div>
-       <details style="margin-top:6px"><summary>Qué va a copiar Alción</summary>${[['Lo que se ve', p.que_veo], ['Para qué sirve', p.objetivo], ['Qué necesito de ti', p.necesita], ['Estructura', p.estructura], ['Sonido', p.sonido], ['Para qué negocios', p.negocios], ['Receta', p.receta]].filter(x => x[1]).map(([k, v]) => `<p style="margin:6px 0"><b>${k}:</b> ${h(v)}</p>`).join('')}${p.fuente ? `<p style="margin:6px 0"><b>Referencia:</b> <a href="${h(p.fuente)}" target="_blank" rel="noopener">${h(p.fuente_nombre || 'ver el original')}</a></p>` : ''}</details></div>`;
+    <div class="galeria-plantillas">${L.map(p => agMiniEstilo(p, urls[p.video])).join('')}</div>`;
+  // 2.1 (E4): la ficha se abre grande desde la miniatura tocada (agAgrandar), con el video arriba.
+  const ficha = p => `${urls[p.video] ? `<video src="${h(urls[p.video])}" controls playsinline preload="metadata"></video>` : '<p class="muted">El video llega en la próxima lectura de la computadora.</p>'}
+      <h3>${h(p.nombre)}</h3><p class="pl-meta">${p.nueva ? 'Nuevo · ' : ''}${p.en_cliente ? 'Ya es de este cliente · ' : ''}${p.formato === 'vertical' ? '📱 ' : ''}${h(p.categoria || '')}${(p.embudo || []).map(e => ' · ' + h(PL_EMB[e] || e)).join('')} · ${h(p.fiabilidad || '')}${p.material ? ' · ' + h({ 'sin-grabar': 'no grabas nada', 'algo-grabado': 'algo grabado tuyo', 'grabado-cliente': 'se graba contigo' }[p.material] || '') : ''}</p>
+      <div class="pl-acciones">${p.en_cliente ? `<button class="ghost" data-pl-q="${h(p.id)}">Quitar de este cliente</button>` : `<button class="btn" data-pl-a="${h(p.id)}">Agregar a este cliente</button>`}</div>
+       <details style="margin-top:6px"><summary>Qué va a copiar Alción</summary>${[['Lo que se ve', p.que_veo], ['Para qué sirve', p.objetivo], ['Qué necesito de ti', p.necesita], ['Estructura', p.estructura], ['Sonido', p.sonido], ['Para qué negocios', p.negocios], ['Receta', p.receta]].filter(x => x[1]).map(([k, v]) => `<p style="margin:6px 0"><b>${k}:</b> ${h(v)}</p>`).join('')}${p.fuente ? `<p style="margin:6px 0"><b>Referencia:</b> <a href="${h(p.fuente)}" target="_blank" rel="noopener">${h(p.fuente_nombre || 'ver el original')}</a></p>` : ''}</details>`;
   const pedir = async (b, quitar) => {
     const id = quitar ? b.dataset.plQ : b.dataset.plA, p = L.find(x => x.id === id) || {};
     if (quitar && !confirm(`¿Quitar «${p.nombre || id}» de las opciones de diseño de este cliente? Su estilo propio no cambia.`)) return;
@@ -1774,14 +2058,10 @@ async function plantillasTel(c) {
     if (error) { toast('No se pudo enviar: ' + errorNube(error)); b.disabled = false; return; }
     toast(quitar ? 'Listo: sale de este cliente en cuanto la computadora lo lea.' : 'Listo: queda como estilo adicional en cuanto la computadora lo lea.'); b.textContent = 'Enviado'; listaCapturas();
   };
-  const grilla = c.querySelector('.galeria-plantillas'), grande = c.querySelector('[data-plantilla-grande]');
-  grilla.querySelectorAll('[data-plantilla]').forEach(b => b.onclick = () => {
-    grande.innerHTML = ficha(L.find(p => p.id === b.dataset.plantilla));
-    grilla.hidden = true;
-    grande.querySelector('[data-plantilla-cerrar]').onclick = () => { grande.replaceChildren(); grilla.hidden = false; b.focus(); };
-    grande.querySelectorAll('[data-pl-a],[data-pl-q]').forEach(x => x.onclick = () => pedir(x, x.hasAttribute('data-pl-q')));
-    grande.querySelector('video')?.play().catch(() => {});
-    grande.scrollIntoView({ block: 'nearest' });
+  c.querySelectorAll('.galeria-plantillas [data-plantilla]').forEach(b => b.onclick = () => {
+    const d = agAgrandar(b, ficha(L.find(p => p.id === b.dataset.plantilla)));
+    d.querySelectorAll('[data-pl-a],[data-pl-q]').forEach(x => x.onclick = () => pedir(x, x.hasAttribute('data-pl-q')));
+    d.querySelector('video')?.play().catch(() => {});
   });
 }
 async function pedidoCompetidor(nota, nombre, negocio) {
@@ -1835,17 +2115,41 @@ async function listaCapturas() {
   };
   e.innerHTML = (data || []).map(c => `<div class="card peq"><b>${h(c.nombre)}</b> · ${hace(c.creado)}<br><span class="${c.estado === 'en_laptop' ? 'ok' : c.estado === 'error' ? 'bad' : 'muted'}">${h(estado(c))}</span></div>`).join('') || '<p class="vacio">Nada enviado todavía.</p>';
 }
-async function subirMaterial(archivo, nombre, nota, negocio) {
+// 2.1 (E4): con «fila» (agregar.js) el avance se ve en la barra del archivo y los avisos van en la fila, no en un toast.
+async function subirMaterial(archivo, nombre, nota, negocio, fila) {
   negocio = negocio || S.negocio;
-  if (archivo.size > 48 * 1024 * 1024) { toast(`${nombre} pesa más de 48 MB: pásalo por Drive.`); return false; }
+  const decir = (largo, corto) => { if (fila) fila.fallo(corto || largo); else toast(largo); };
+  if (archivo.size > 48 * 1024 * 1024) { decir(`${nombre} pesa más de 48 MB: pásalo por Drive.`, 'Pesa más de 48 MB: pásalo por Drive'); return false; }
   const limpio = String(nombre || 'archivo').replace(/[^\w.-]+/g, '-').slice(-90);
   const ruta = `${negocio}/${new Date().toISOString().slice(0, 10)}/${crypto.randomUUID()}-${limpio}`;
-  toast('Subiendo ' + nombre + '…');
-  const up = await sb.storage.from('material').upload(ruta, archivo, { contentType: archivo.type || 'application/octet-stream' });
-  if (up.error) { toast('No se subió ' + nombre + ': ' + errorNube(up.error)); return false; }
+  const up = await subirAlMaterial(ruta, archivo, fila);
+  if (up.error) { decir('No se subió ' + nombre + ': ' + errorNube(up.error), 'No se subió: ' + errorNube(up.error)); return false; }
+  if (fila) fila.avance(1);
   const { error } = await sb.from('capturas').insert({ negocio, ruta, nombre, tipo: archivo.type || null, nota: nota || null, creado_por: S.usuario.id });
-  if (error) { toast('No se registró ' + nombre + ': ' + errorNube(error)); return false; }
-  toast(marcaDe(nota) === MARCA_REF ? `Listo: «${nombre}» queda como libro de consulta de ${nombreNegocio(negocio)}, con su uso.` : 'Listo, ya está: ' + nombre + ' entra al plan de ' + nombreNegocio(negocio) + '.'); return true;
+  if (error) { decir('No se registró ' + nombre + ': ' + errorNube(error), 'No se registró: ' + errorNube(error)); return false; }
+  const ref = marcaDe(nota) === MARCA_REF;
+  if (fila) fila.listo(ref ? 'Listo · libro de consulta, con su uso' : 'Listo · entra al plan');
+  else toast(ref ? `Listo: «${nombre}» queda como libro de consulta de ${nombreNegocio(negocio)}, con su uso.` : 'Listo, ya está: ' + nombre + ' entra al plan de ' + nombreNegocio(negocio) + '.');
+  return true;
+}
+// La misma subida que sb.storage (misma dirección, misma sesión y mismas reglas de la nube), por XMLHttpRequest para
+// contar el avance. Si no hay sesión o la dirección no está, o la conexión se corta antes de responder, va por
+// sb.storage como siempre, con la barra sin medida.
+async function subirAlMaterial(ruta, archivo, fila) {
+  const tipo = archivo.type || 'application/octet-stream';
+  let sesion = null;
+  if (fila && typeof sb.supabaseUrl === 'string' && sb.supabaseKey) { try { sesion = (await sb.auth.getSession()).data.session; } catch (e) { sesion = null; } }
+  if (sesion && sesion.access_token) {
+    fila.avance(0);
+    const base = String(sb.storageUrl || sb.supabaseUrl.replace(/\/+$/, '') + '/storage/v1').replace(/\/+$/, '');
+    const r = await agSubirXHR(`${base}/object/material/${ruta.split('/').map(encodeURIComponent).join('/')}`,
+      { Authorization: 'Bearer ' + sesion.access_token, apikey: sb.supabaseKey, 'x-upsert': 'false', 'Content-Type': tipo }, archivo, p => fila.avance(p));
+    if (r.ok) return { error: null };
+    // la nube respondió con un error: va con sus propios datos a errorNube, que lo dice en español (como sb.storage)
+    if (r.status) return { error: Object.assign({ message: 'HTTP ' + r.status, statusCode: String(r.status) }, r.json && typeof r.json === 'object' ? r.json : {}) };
+  }
+  if (fila) fila.avance(null); else toast('Subiendo ' + (archivo.name || 'el archivo') + '…');
+  return sb.storage.from('material').upload(ruta, archivo, { contentType: tipo });
 }
 
 async function notaDeVoz(btn, listo) {
@@ -1930,10 +2234,12 @@ function vAjustes() {
     ${esAdmin() ? `<h2>Uso de Alción por orden</h2><div class="card peq" id="a-uso">${usoPorOrden((S.equipo && S.equipo.uso || {}).por_orden)}</div>` : ''}
     ${esAdmin() ? `<h2>Presupuesto de investigación</h2><div class="card" id="a-presupuesto"><span class="muted peq">Cargando…</span></div>` : ''}
     <h2>Versión</h2><div class="card" id="a-version">Tienes la versión <b>${h(VERSION_APP)}</b>.</div>
-    <h2>Recorridos</h2><div class="card"><p class="peq muted" style="margin-top:0">Te muestro la app paso a paso: toca aquí, mira allá.</p>
-      <div class="fila"><button class="ghost" id="g-ver">Recorrido completo</button><button class="ghost" id="g-nov">Novedades de esta versión</button><a class="ghost" href="instalacion.html" target="_blank" rel="noopener" style="display:inline-block;text-decoration:none;text-align:center">Guía de instalación</a></div></div>
+    <h2>Guías</h2><div class="card"><p class="peq muted" style="margin-top:0">Cada sección te explica lo suyo la primera vez que entras, y otra vez cuando cambia. Aquí puedes verlas de nuevo.</p>
+      <div class="fila"><button class="ghost" id="g-ver">Ver todas las guías</button><button class="ghost" id="g-nov">Lo nuevo de esta versión</button><a class="ghost" href="instalacion.html" target="_blank" rel="noopener" style="display:inline-block;text-decoration:none;text-align:center">Guía de instalación</a></div></div>
     <h2>Apariencia</h2><div class="card"><label for="a-tema" class="peq muted">Tema (como en la computadora)</label>
-      <select id="a-tema" style="margin-top:6px"><option value="sistema">Del sistema</option><option value="claro">Claro</option><option value="oscuro">Oscuro</option></select></div>
+      <select id="a-tema" style="margin-top:6px"><option value="sistema">Del sistema</option><option value="claro">Claro</option><option value="oscuro">Oscuro</option></select>
+      <div class="fila" style="margin-top:10px"><button class="ghost" id="a-mov">Movimiento: ${Tema.movimiento() ? 'sí' : 'no'}</button><button class="ghost" id="a-voz">Voz de Alción: ${Guia.vozActiva() ? 'sí' : 'no'}</button></div>
+      <p class="peq muted" style="margin:6px 2px 0">Movimiento: transiciones suaves, la aurora del fondo y los brillos; si el teléfono va lento, apágalo. Voz: te saludo al entrar y te hablo la primera vez que llegas a un lugar, nunca en los chats.</p></div>
     <h2>Cuenta</h2><div class="card"><div class="peq muted">Sesión: ${h(S.usuario.email)}</div>
     <input id="a-clave" type="password" placeholder="Contraseña nueva (mínimo 10 caracteres)" style="margin-top:10px">
     <div class="fila" style="margin-top:8px"><button class="btn" id="a-cambiar">Cambiar contraseña</button></div></div>
@@ -1942,19 +2248,21 @@ function vAjustes() {
       <p style="margin-top:0">Esta app es tu <b>control remoto</b>: Alción no vive en el teléfono. Tus órdenes viajan a la nube y la <b>laptop</b> las recoge y las hace con Alción. Luego te devuelve el resultado aquí.</p>
       <p>No necesitas tener Claude abierto en el teléfono. Sí necesitas la laptop prendida con CGE abierto (o en la bandeja). Si está apagada, tus órdenes esperan y se hacen al prenderla.</p>
       <p style="margin-bottom:0">Las órdenes grandes (videos, carruseles) se ponen <b>en cola por prioridad</b>: primero lo que vence antes y el negocio con menos publicaciones programadas. Si tu sesión de 5 horas de Claude va alta, Alción espera a que se renueve. «Hacer ahora» la adelanta.</p>
-      <p class="peq" style="margin-bottom:0"><b>Cómo leer Hoy (2.0.21):</b> ${INFO_BARRA} Lo aprobado que espera turno no te pide nada: vive en Órdenes con su rótulo «Aprobado · en cola · sigue a las…». Lo pospuesto vuelve solo el día que dijiste.</p></div>
+      <p class="peq" style="margin-bottom:0"><b>Cómo leer «Alción propone»:</b> ${INFO_BARRA} Lo aprobado que espera turno no te pide nada: vive en Órdenes con su rótulo «Aprobado · en cola · sigue a las…». Lo pospuesto vuelve solo el día que dijiste.</p></div>
     <p class="muted peq">Nada se publica, gasta ni envía sin tu sí. Las claves de las herramientas viven solo en la laptop.</p>`;
   const apl = $('#a-plataforma'); if (apl) apl.onclick = () => mostrar('plataforma');
   const abd = $('#a-bandeja'); if (abd) abd.onclick = () => mostrar('bandeja');   // 2.0.54: Bandeja ya no es pestaña
   const ate = $('#a-tema'); ate.value = Tema.elegido(); ate.onchange = e => Tema.poner(e.target.value);   // 2.0.40 (5.3)
+  $('#a-mov').onclick = e => { Tema.ponerMovimiento(!Tema.movimiento()); e.target.textContent = 'Movimiento: ' + (Tema.movimiento() ? 'sí' : 'no'); };   // 2.1 (E1)
+  $('#a-voz').onclick = e => { Guia.ponerVoz(!Guia.vozActiva()); e.target.textContent = 'Voz de Alción: ' + (Guia.vozActiva() ? 'sí' : 'no'); if (Guia.vozActiva()) Guia.voz('ajustes'); };   // 2.1 (E4)
   $('#a-cambiar').onclick = async () => {
     const c = $('#a-clave').value; if (c.length < 10) return toast('Mínimo 10 caracteres.');
     const { error } = await sb.auth.updateUser({ password: c }); toast(error ? errorNube(error) : 'Contraseña cambiada.'); $('#a-clave').value = '';
   };
   $('#a-sonido').onclick = e => { Sonidos.poner(!Sonidos.activo()); e.target.textContent = 'Sonidos: ' + (Sonidos.activo() ? 'sí' : 'no'); };
   $('#a-avisos').onclick = () => avisar('CGE', `Así te llegarán los avisos de Alción (${new Date().toLocaleTimeString()}).`);
-  $('#g-ver').onclick = () => Guia.correr(GUIA.bienvenida, mostrar, 'Recorrido');
-  $('#g-nov').onclick = async () => { const v = await versionApp(); Guia.correr(GUIA.novedades[v] || GUIA.novedades[GUIA_VERSION], mostrar, 'Novedades ' + v); };
+  $('#g-ver').onclick = () => Guia.todas(mostrar);
+  $('#g-nov').onclick = () => Guia.novedades(GUIA_VERSION, mostrar);
   $('#m-mic').onclick = () => dictar($('#m-texto'), $('#m-mic'));
   S.mFotos = [];
   const pintarFotos = () => { $('#m-fotos').innerHTML = S.mFotos.map((f, i) => `<span class="m-foto"><img src="${URL.createObjectURL(f)}" alt=""><button data-q="${i}" aria-label="Quitar">✕</button></span>`).join('');
@@ -2116,7 +2424,7 @@ async function vUsuarios() {
 function formularioUsuario(cuenta, editar) {
   const d = $('#d-alta'), A = editar ? { ...editar } : { rol: 'colaborador', negocios: S.negocio ? [S.negocio] : [], permisos: ['ordenar', 'subir'] };
   const roles = [['colaborador', 'Colaborador', 'Ve solo los negocios que elijas; su trabajo te llega para aprobar.'],
-    ['admin', 'Administrador', 'Lo mismo que tú en esta cuenta: crea usuarios y negocios, aprueba publicar, gastar y enviar.']]
+    ['admin', 'Administrador', 'Lo mismo que tú en esta cuenta: crea usuarios y negocios, aprueba publicar y pagar algo adicional.']]
     .concat(S.yo.rol === 'fundador' && !editar ? [['fundador', 'Fundador', 'Ve todas las cuentas de la plataforma. Máximo 3.']] : []);
   const pintar = () => {
     d.innerHTML = `<h2>${editar ? 'Permisos de ' + h(A.correo) : 'Invitar a alguien'}</h2>
@@ -2156,7 +2464,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.0.55';
+const VERSION_APP = '2.1.0';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
@@ -2167,14 +2475,15 @@ function textoInvitacion(cuenta, correo, codigo, rol) {
     + `La primera vez que la app te pida tu cuenta (en la computadora, en «Preparar este equipo»; en el teléfono, con «Tengo invitación»), escribe este mismo correo: ${correo}, este código: ${codigo} y una contraseña nueva.\n`
     + `Si te llega un correo de confirmación, ábrelo y toca el enlace (si después ves una página de error, no pasa nada: ya quedó confirmado).\n\n`
     + `El código vence en 7 días.`;
-  return cabeza + `CÓMO TENER LA APP\n`
-    + `Todo está aquí, siempre en su última versión: ${DESCARGAS}\n`
-    + `• iPhone: abre ${WEB} en Safari, toca Compartir (el cuadrito con la flecha) → «Añadir a pantalla de inicio» → Añadir.\n`
+  // 2.1 (E4, encargo: «la invitación dice "te dieron acceso como usuario" y no ofrece la app de computadora»)
+  return `Te dieron acceso como usuario a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}.\n\n`
+    + `CÓMO TENER LA APP EN TU TELÉFONO\n`
+    + `Todo está aquí, siempre en su última versión: ${DESCARGAS}?para=usuario\n`
     + `• Android: toca «Descargar Alción para Android», abre el archivo y toca Instalar; si te pregunta por «apps desconocidas», dale permiso solo a esa vez.\n`
-    + `• Computadora: abre ${WEB} en el navegador; no hay que instalar nada.\n\n`
+    + `• iPhone: abre ${WEB} en Safari, toca Compartir (el cuadrito con la flecha) → «Añadir a pantalla de inicio» → Añadir.\n\n`
     + `CÓMO ENTRAR\n1) Abre la app y toca «Tengo invitación».\n`
     + `2) Escribe este mismo correo: ${correo}, este código: ${codigo} y una contraseña nueva.\n`
-    + `3) Te llega un correo de confirmación: ábrelo en el mismo teléfono y toca el enlace (si después ves una página de error, no pasa nada: ya quedó confirmado). Vuelve a la app y entra con tu correo y contraseña.\n\nEl código vence en 7 días.`;
+    + `3) Te llega un correo para confirmar: ábrelo en el mismo teléfono y toca el enlace. Te trae de vuelta a Alción y entras directo.\n\nEl código vence en 7 días.`;
 }
 async function compartirInvitacion(cuenta, correo, codigo, rol) {
   const texto = textoInvitacion(cuenta, correo, codigo, rol);
@@ -2313,23 +2622,12 @@ async function versionApp() {
   if (NATIVO && P.App) { try { return (await P.App.getInfo()).version || GUIA_VERSION; } catch (e) { } }
   return GUIA_VERSION;
 }
+// 2.1 (E5, sugerencia de Luis): sin recorrido largo al abrir. Solo se anota si la persona ya conocía la app (entonces
+// no ve la bienvenida); cada sección se explica sola cuando llega a ella (guiaSeccion), sin sacarla de donde está.
 async function iniciarGuia() {
-  if (S.guiando) return; S.guiando = true;
-  try {
-    const actual = await versionApp();
-    let visto = localStorage.getItem('guia-vista');
-    if (!visto && localStorage.getItem('aviso-version') !== null) visto = '2.0.6';   // ya la usaba antes de los recorridos
-    let corrio = false;
-    if (!visto) { await Guia.correr(GUIA.bienvenida, mostrar, 'Bienvenida'); corrio = true; }
-    else if (Guia.cmp(actual, visto) > 0) {
-      const pasos = Guia.novedadesDesde(visto, actual);
-      if (pasos.length) { await Guia.correr(pasos, mostrar, 'Novedades ' + actual); corrio = true; }
-    }
-    localStorage.setItem('guia-vista', actual);
-    // 2.0.46: sin recorrido no se vuelve a «Hoy»: antes, al segundo de abrir, sacaba a la persona de la pestaña que ya
-    // había tocado (o de la que abrió un aviso)
-    if (corrio) mostrar('inicio');
-  } finally { S.guiando = false; }
+  const visto = localStorage.getItem('guia-vista') || (localStorage.getItem('aviso-version') !== null ? '2.0.6' : null);
+  Guia.conoce = () => !!visto;
+  localStorage.setItem('guia-vista', await versionApp());
 }
 
 // ---------- Avisos (en vivo) ----------
@@ -2359,7 +2657,7 @@ async function registrarPush() {
     PN.addListener('registrationError', () => { S.pushListo = false; });
     PN.addListener('pushNotificationActionPerformed', a => {
       let d = null; try { d = JSON.parse((a && a.notification && a.notification.data && a.notification.data.destino) || 'null'); } catch (e) { }
-      irA(d && d.vista ? d : { vista: 'inicio' });
+      irA(d && d.vista ? d : { vista: 'ordenes' });
     });
     await PN.register();
   } catch (e) { S.pushListo = false; }
@@ -2400,6 +2698,9 @@ function avisar(titulo, cuerpo, clave, destino) {
 }
 async function irA(d) {
   if (!d || !d.vista) return;
+  // 2.1 (E5): Hoy ya no es una pestaña. Un aviso de «valida una pieza» (r…) o de «pide tu sí» (a…) abre el chat de su
+  // tema en Órdenes, también si lo manda una computadora con una versión anterior (su destino dice «inicio»).
+  if (d.vista === 'inicio' && /^[ar]/.test(String(d.id || ''))) d = Object.assign({}, d, { vista: 'ordenes' });
   if (d.negocio && S.negocios.find(n => n.id === d.negocio) && d.negocio !== S.negocio) { S.negocio = d.negocio; localStorage.setItem('negocio', S.negocio); $('#negocio').value = S.negocio; $('#vista').innerHTML = ''; }
   S.destino = d;
   await mostrar(d.vista);
@@ -2519,7 +2820,7 @@ function escucharCambios() {
 // pantalla NO se redibuja; se espera a que sueltes el cuadro de texto.
 function tecleando() { const a = document.activeElement; return !!(a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !/^(button|checkbox|radio|file)$/.test(a.type)) || a.isContentEditable)); }
 document.addEventListener('focusout', () => { if (S.refrescoPendiente) { S.refrescoPendiente = false; setTimeout(refrescar, 300); } });
-let tRefresco; function refrescar() { clearTimeout(tRefresco); tRefresco = setTimeout(() => { insignia(); if (S.guiando) return; if (tecleando() || $('.dialogo-respuesta[open]')) { S.refrescoPendiente = true; return; } if (S.vista === 'conversaciones') vConversaciones(); else if (S.vista === 'calendario') vCalendario(); else if (S.vista === 'ordenes' && $('#o-lista')) pintarOrdenes(); else if (S.vista === 'inicio' && $('#i-espera')) pintarInicio(); else if (S.vista === 'bandeja' && $('#b-lista')) vBandeja(); }, 600); }
+let tRefresco; function refrescar() { clearTimeout(tRefresco); tRefresco = setTimeout(() => { insignia(); if (Guia.ocupada()) { tRefresco = setTimeout(refrescar, 2500); return; } if (tecleando() || $('.dialogo-respuesta[open]')) { S.refrescoPendiente = true; return; } if (S.vista === 'conversaciones') vConversaciones(); else if (S.vista === 'calendario') vCalendario(); else if (S.vista === 'ordenes' && $('#o-lista')) pintarOrdenes(); else if (S.vista === 'ordenes' && $('#o-chat')) pintarChat(false); else if (S.vista === 'inicio' && $('#i-espera')) pintarInicio(); else if (S.vista === 'bandeja' && $('#b-lista')) vBandeja(); }, 600); }
 async function insignia() {
   const { count } = await sb.from('aprobaciones').select('id', { count: 'exact', head: true }).eq('estado', 'esperando');
   const b = document.querySelector('nav button[data-v=bandeja]');
@@ -2651,10 +2952,30 @@ if (P.App) {
   P.App.addListener('backButton', () => {
     const d = document.querySelector('dialog[open]'); if (d) return d.close();
     if (S.vista === 'conversaciones' && S.conversacion) { S.conversacion = null; return vConversaciones(); }
-    if (S.vista !== 'inicio') return mostrar('inicio'); P.App.minimizeApp();
+    if ($('#d-clientes')?.open) return $('#d-clientes').close();
+    if (S.vista === 'ordenes' && S.chat) return cerrarChat();
+    if (S.vista !== 'ordenes') return mostrar('ordenes'); P.App.minimizeApp();
   });
   P.App.addListener('pause', () => { S.enFondo = true; });
   P.App.addListener('resume', () => { S.enFondo = false; if (S.usuario) { estadoLaptop(); insignia(); revisarVersion(); revisarEsquema(); limpiarAvisos(); if (S.negociosFallo) reintentarNegocios(); if (![...document.querySelectorAll('#vista textarea, #vista input')].some(escribiendo)) mostrar(S.vista); } });
+}
+// 2.1 (E4): «Abrir Alción» (la página del enlace del correo, en Android) abre alcion://acceso?access_token=…: la sesión
+// entra a la app instalada. Al arrancar la trae getLaunchUrl; con la app abierta, appUrlOpen. Cada enlace sirve una vez.
+function enlaceNativo(url) {
+  url = String(url || '');
+  if (!/^alcion:\/\/acceso/i.test(url) || url === enlaceUsado) return null;
+  enlaceUsado = url;
+  return sesionDelEnlace((url.split('?')[1] || '').split('#')[0]);
+}
+if (NATIVO && P.App) {
+  if (P.App.getLaunchUrl) enlaceListo = Promise.race([P.App.getLaunchUrl(), new Promise(r => setTimeout(r, 1500))])
+    .then(r => { const t = enlaceNativo(r && r.url); return t ? ponerSesionDelEnlace(t) : null; }).catch(() => null);
+  P.App.addListener('appUrlOpen', async e => {
+    const t = enlaceNativo(e && e.url); if (!t) return;
+    const s = await ponerSesionDelEnlace(t); if (!s) return;
+    if (S.usuario) { if (S.usuario.id !== s.user.id) location.reload(); return; }
+    if (arrancado) { $('#entrar').hidden = true; abrir(s.user); }      // si no, iniciar() la encuentra y entra
+  });
 }
 if ('serviceWorker' in navigator && !NATIVO && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
 iniciar();

@@ -56,9 +56,15 @@ small{color:var(--muted)}
  <p><small>La versión para Mac llega después de esta beta. Mientras tanto, en la Mac puedes usar Alción desde el navegador:</small></p>
  <a class="btn" href="https://rccarrillo75-bit.github.io/alcion-cge/">Abrir Alción en el navegador</a>
 </section>
-<p><small>¿Dudas? La guía completa está en <a href="instalacion.html" style="color:var(--mint)">la guía de instalación</a>.</small></p>
+<p data-guia><small>¿Dudas? La guía completa está en <a href="instalacion.html" style="color:var(--mint)">la guía de instalación</a>.</small></p>
 </main>
 <script>
+// 2.1 (E4): la invitación de un usuario trae ?para=usuario: solo el teléfono, sin la app de computadora ni su guía
+if(/[?&]para=usuario(&|$)/.test(location.search)){
+ ['windows','mac'].forEach(function(id){var e=document.getElementById(id);if(e)e.parentNode.removeChild(e)});
+ [].forEach.call(document.querySelectorAll('.guia,[data-guia]'),function(e){e.parentNode.removeChild(e)});
+ document.querySelector('h1').textContent='Instalar Alción en tu teléfono';
+}
 (function(){
  var ua=navigator.userAgent||'',so=/android/i.test(ua)?'android':/iphone|ipad|ipod/i.test(ua)||(/macintosh/i.test(ua)&&navigator.maxTouchPoints>1)?'iphone':/windows/i.test(ua)?'windows':/macintosh/i.test(ua)?'mac':'';
  var el=so&&document.getElementById(so);if(!el)return;

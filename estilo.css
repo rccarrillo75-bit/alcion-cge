@@ -96,7 +96,6 @@ details summary{cursor:pointer}
   background-size:auto,auto,auto,520px 520px,260px 260px,auto}
 .cielo::after{content:"";position:absolute;inset:0;background:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='700' height='700'><circle cx='137.7' cy='143.1' r='1.47' fill='%23cfc4ff' opacity='0.98'/><circle cx='588.3' cy='335.6' r='1.49' fill='%23cfc4ff' opacity='0.96'/><circle cx='59.3' cy='462.4' r='1.65' fill='%23cfc4ff' opacity='0.96'/><circle cx='525.1' cy='334.6' r='1.21' fill='%23cfc4ff' opacity='0.96'/><circle cx='232.8' cy='560.6' r='1.68' fill='%23cfc4ff' opacity='0.88'/><circle cx='281.0' cy='662.8' r='1.53' fill='%23cfc4ff' opacity='0.83'/><circle cx='88.9' cy='105.8' r='1.64' fill='%23cfc4ff' opacity='0.96'/></svg>");background-size:700px 700px;animation:titilar 7s ease-in-out infinite alternate;opacity:.55}
 @keyframes titilar{0%{opacity:.25}100%{opacity:.85}}
-@media (prefers-reduced-motion: reduce){.cielo::after,.estrella{animation:none!important}}
 /* paneles de laboratorio sobre el cielo */
 html,body{background:#0b1216}
 body{--fondo-base:#0b1216}
@@ -188,7 +187,6 @@ details.esc summary{cursor:pointer;list-style:none}
 .pensando i{width:6px;height:6px;border-radius:50%;background:var(--acc);opacity:.35;animation:pensar 1.4s ease-in-out infinite}
 .pensando i:nth-child(2){animation-delay:.2s}.pensando i:nth-child(3){animation-delay:.4s}
 @keyframes pensar{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}
-@media (prefers-reduced-motion: reduce){.pensando i{animation:none;opacity:.7}}
 /* 2.0.21 · Hoy por cliente (color fijo), en cola sin pedir nada, destino de los avisos */
 details.franja{border-left:5px solid var(--c);border-radius:14px;background:color-mix(in srgb,var(--c) 7%,transparent);padding:4px 10px 2px 12px;margin:12px 0}
 details.franja>summary{list-style:none;cursor:pointer;display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;padding:8px 0}
@@ -300,3 +298,222 @@ html[data-teclado] nav{visibility:hidden}
 /* tarjetas más compactas (Luis: «todo más pequeño») */
 details.hilo{padding:8px 10px;margin:6px 0}
 .burbuja-al,.burbuja-yo{padding:8px 10px;margin:3px 0 8px}
+
+/* ===== 2.1 · Rediseño «laboratorio estelar» (encargo 2.1, etapa E1; estilo aprobado por Raúl el 11-dic-2026) =====
+   Va al final para mandar sobre lo anterior. Solo se anima transform y opacity; el único desenfoque real es la barra de
+   abajo. Ajustes → «Movimiento» apaga todo (html.sin-mov, en diseno.css). La caja de escribir (.caja-orden) es fija dentro
+   de #vista: nunca se pone transform en #vista ni en lo que la contiene. */
+html{background:var(--bg)}
+body{--fondo-base:transparent}
+h1{font-weight:400}
+.titulo-vista{font-family:var(--serif);font-weight:400;font-size:34px;line-height:1.05;margin:12px 16px 0;letter-spacing:0}
+.titulo-vista:empty{display:none}
+/* cabecera: logo en serif y el cliente como pastilla de vidrio; sin desenfoque propio */
+.cabeza{background:linear-gradient(180deg,rgba(11,18,32,.97),rgba(11,18,32,.88));box-shadow:0 1px 0 rgba(185,168,255,.08),0 8px 24px rgba(0,0,0,.22)}
+header{background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;border-bottom:0;padding:calc(12px + env(safe-area-inset-top)) 14px 4px}
+header .marca{font-family:var(--serif);font-size:25px;font-weight:400;display:flex;align-items:center;gap:6px}
+header .marca .estrella.chica{font-size:15px;color:var(--accent);text-shadow:0 0 12px rgba(127,209,199,.6)}
+header select{border-radius:999px;background:var(--vidrio);border:1px solid var(--borde-vidrio);padding:8px 14px;min-height:40px;font-size:14.5px}
+.barra-fila{background:transparent;border-bottom:0}
+.barra-fila .barra-estado{font-size:12.5px;padding:2px 14px 8px;background:transparent}
+.barra-fila .barra-estado:empty{min-height:20px}
+.tuerca{padding:0 14px 6px;font-size:20px;transition:transform .45s var(--suave)}
+.tuerca:active{transform:rotate(70deg)}
+/* tarjetas, botones y campos */
+.card,.kpi{border-radius:18px}
+:root:not([data-theme="claro"]) .kpi{background:var(--vidrio);border:1px solid var(--borde-vidrio);box-shadow:var(--sombra)}
+.btn{background:var(--accent);color:var(--accent-texto);border-radius:16px;box-shadow:0 0 18px rgba(127,209,199,.22)}
+.ghost{border-radius:16px;border-color:var(--borde-vidrio)}
+:root:not([data-theme="claro"]) .ghost{background:rgba(20,32,42,.45)}
+input,textarea,select{border-radius:14px}
+:root:not([data-theme="claro"]) :is(input:not([type=checkbox]):not([type=radio]),textarea,select){background:rgba(14,23,34,.72);border-color:var(--borde-vidrio)}
+:is(input,textarea,select):focus{outline:0;border-color:color-mix(in srgb,var(--accent) 65%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+.chip{border-color:var(--borde-vidrio)}
+.burbuja-yo{background:linear-gradient(180deg,#7a66e0,#5b46c9);color:#fff;border-radius:18px 18px 6px 18px}
+.burbuja-al{background:var(--vidrio);border-color:var(--borde-vidrio);border-radius:18px 18px 18px 6px}
+:root[data-theme="claro"] .burbuja-al{background:var(--panel)}
+/* barra de abajo flotante: el ÚNICO vidrio con desenfoque real; la pastilla se desliza a la pestaña elegida */
+nav{left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:9;height:64px;padding:0;overflow:visible;
+  background:rgba(18,28,40,.58);-webkit-backdrop-filter:blur(16px) saturate(1.3);backdrop-filter:blur(16px) saturate(1.3);
+  border:1px solid var(--borde-vidrio);border-radius:22px;box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 10px 30px rgba(0,0,0,.45)}
+nav button{flex:1 1 0;min-width:0;min-height:0;padding:0;z-index:1;font-size:11.5px;justify-content:center;gap:3px}
+nav button i{font-size:20px;line-height:1}
+nav button.on{color:var(--text);text-shadow:none}
+nav .pastilla{position:absolute;top:6px;bottom:6px;left:0;width:var(--pw,0px);border-radius:16px;pointer-events:none;opacity:0;
+  background:rgba(127,209,199,.14);border:1px solid rgba(127,209,199,.34);box-shadow:0 0 16px rgba(127,209,199,.12);
+  transform:translateX(var(--px,0px));transition:transform .32s var(--suave),opacity .2s}
+nav.con-pastilla .pastilla{opacity:1}
+:root[data-theme="claro"] nav{border-color:var(--line)}
+:root[data-theme="claro"] nav .pastilla{background:rgba(15,122,110,.10);border-color:rgba(15,122,110,.35);box-shadow:none}
+/* lo que vive pegado abajo sube para no quedar debajo de la barra flotante */
+main{padding:6px 12px calc(110px + env(safe-area-inset-bottom))}
+.caja-orden{left:10px;right:10px;bottom:calc(84px + env(safe-area-inset-bottom));border-radius:22px}
+:root:not([data-theme="claro"]) .card.caja-orden{background:linear-gradient(180deg,rgba(24,36,50,.97),rgba(14,22,34,.97));border-color:var(--borde-vidrio)}
+#vista .chat-compositor{bottom:calc(86px + env(safe-area-inset-bottom) + var(--teclado,0px))}
+#o-lista,#i-espera{padding-bottom:170px}
+#toast{bottom:calc(160px + env(safe-area-inset-bottom));border-radius:14px;border:1px solid var(--borde-vidrio)}
+:root:not([data-theme="claro"]) #toast{background:rgba(20,32,44,.97)}
+:root[data-theme="claro"] .cabeza{background:#fff;box-shadow:0 1px 0 var(--line),0 4px 14px rgba(15,29,38,.08)}
+:root[data-theme="claro"] header{background:transparent;box-shadow:none}
+/* lo que pasa por debajo de la barra flotante se desvanece (degradado, sin desenfoque) */
+#app::after{content:"";position:fixed;left:0;right:0;bottom:0;height:calc(86px + env(safe-area-inset-bottom));pointer-events:none;z-index:7;
+  background:linear-gradient(to top,var(--bg) 35%,color-mix(in srgb,var(--bg) 0%,transparent))}
+html[data-teclado] #app::after{display:none}
+
+/* ===== 2.1 · E2 (Raúl, 11-dic): todo más chico y compacto; Órdenes = lista fina de chats de todos los clientes;
+   el chat con preguntas amables y respuestas rápidas chicas (del tamaño del texto o menos); nada estirado. ===== */
+html,body{font-size:16px}
+#vista{overflow-x:clip}   /* «clip» y no «hidden»: hidden rompe lo pegajoso (la barra del chat) */
+.titulo-vista{font-size:25px;margin:8px 14px 4px}
+h2{font-size:11.5px;margin:14px 0 6px;letter-spacing:.7px}
+.card{padding:11px 12px;margin-bottom:8px}
+.card,.kpi{border-radius:16px}
+.kpi{padding:10px}.kpi b{font-size:21px}.kpi span{font-size:11.5px}
+.btn,.ghost{min-height:40px;font-size:14.5px;padding:8px 14px;border-radius:14px}
+.peq{font-size:12.5px}
+.chip{font-size:11.5px;padding:3px 9px}
+.mic{width:44px;height:44px;font-size:19px}
+input,textarea,select{font-size:15px;padding:10px 12px}
+.respuesta{font-size:15px}
+.vacio{padding:14px 8px;font-size:14px}
+.lista-clientes button{min-height:44px;font-size:15px}
+.burbuja-yo,.burbuja-al{font-size:15px}
+header{padding:calc(10px + env(safe-area-inset-top)) 12px 2px;gap:8px}
+header .marca{font-size:22px}
+/* barra de abajo más baja; lo pegado abajo baja con ella */
+nav{height:56px}
+nav button{font-size:10.5px;gap:2px}
+nav button i{font-size:18px}
+@media (max-width:380px){nav button{font-size:10px}nav button i{font-size:17px}}
+nav .pastilla{top:5px;bottom:5px;border-radius:14px}
+main{padding:4px 12px calc(96px + env(safe-area-inset-bottom))}
+.caja-orden{bottom:calc(74px + env(safe-area-inset-bottom));padding:6px 8px}
+#app::after{height:calc(78px + env(safe-area-inset-bottom))}
+#o-lista,#i-espera{padding-bottom:150px}
+#toast{bottom:calc(140px + env(safe-area-inset-bottom));font-size:14px;padding:10px 12px}
+#vista .chat-compositor{bottom:calc(76px + env(safe-area-inset-bottom) + var(--teclado,0px))}
+/* la caja de escribir: campo redondo, micrófono y enviar REDONDOS y del mismo tamaño (nunca estirados) */
+.caja-orden .orden{gap:6px;align-items:flex-end}
+.caja-orden .orden textarea,.caja-orden .caja-crece{min-height:38px;padding:8px 14px;border-radius:19px;font-size:15px;resize:none;line-height:1.35}
+.caja-orden .o-botones{flex-direction:row;gap:4px;align-items:center;flex:none}
+.caja-orden .mic{width:38px;height:38px;min-height:0;padding:0;flex:none;font-size:18px;border:0;background:transparent;display:grid;place-items:center}
+.caja-orden .btn.enviar{width:38px;height:38px;min-height:0;min-width:0;padding:0;flex:none;aspect-ratio:1;border-radius:50%;font-size:15px;display:grid;place-items:center;box-shadow:0 0 14px rgba(127,209,199,.25)}
+.caja-orden .o-contexto{font-size:11px;margin:0 4px 4px}
+/* el cliente de arriba: píldora con su color (la lista nativa queda escondida) */
+.sel-oculto{position:absolute!important;width:1px!important;height:1px!important;min-height:0!important;padding:0!important;border:0!important;opacity:0;pointer-events:none;overflow:hidden;clip-path:inset(50%)}
+.cliente-pill{flex:1;min-width:0;display:flex;align-items:center;gap:8px;height:34px;padding:0 12px 0 11px;border-radius:999px;background:var(--vidrio);border:1px solid var(--borde-vidrio);color:var(--text);font:inherit;font-size:14px;font-weight:500;text-align:left;box-shadow:inset 0 1px 0 rgba(255,255,255,.06);transition:transform .15s var(--suave)}
+.cliente-pill:active{transform:scale(.97)}
+.cp-punto{flex:none;width:9px;height:9px;border-radius:50%;background:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 22%,transparent),0 0 10px color-mix(in srgb,var(--c) 55%,transparent)}
+.cp-nom{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cp-otros{flex:none;font-size:10.5px;font-weight:700;min-width:18px;height:18px;padding:0 5px;border-radius:999px;display:grid;place-items:center;background:var(--warn);color:#201600}
+.cp-flecha{flex:none;font-size:10px;color:var(--muted)}
+.campana,.camp-lista{display:none!important}   /* lo de otros clientes ahora está en la píldora y en su hoja */
+/* la hoja de clientes sube desde abajo */
+dialog.hoja{position:fixed;inset:auto 0 0 0;margin:0;width:100%;max-width:none;max-height:78dvh;border:0;border-top:1px solid var(--borde-vidrio);border-radius:22px 22px 0 0;padding:8px 10px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(180deg,rgba(22,33,48,.99),rgba(12,19,30,.99));box-shadow:0 -12px 40px rgba(0,0,0,.5);overflow:auto}
+dialog.hoja[open]{animation:sube-hoja .3s var(--suave)}
+@keyframes sube-hoja{from{transform:translateY(36px);opacity:0}}
+dialog.hoja::backdrop{background:rgba(3,6,12,.55)}
+.hoja-asa{width:36px;height:4px;border-radius:2px;background:var(--borde-vidrio);margin:2px auto 8px}
+.hoja-t{font-family:var(--serif);font-size:20px;margin:0 8px 6px}
+.hoja-lista{display:flex;flex-direction:column;gap:2px}
+.hoja-cli{display:flex;align-items:center;gap:10px;width:100%;height:44px;padding:0 10px;border:0;border-radius:12px;background:transparent;color:var(--text);font:inherit;font-size:15px;text-align:left}
+.hoja-cli.on{background:color-mix(in srgb,var(--c) 14%,transparent)}
+.hoja-cli:active{background:rgba(255,255,255,.06)}
+.hc-nom{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hc-esp{flex:none;font-size:11.5px;font-weight:600;color:var(--warn)}
+.hc-ok{flex:none;color:var(--accent);font-size:14px}
+.hoja-nuevo{width:100%;margin-top:6px;height:40px;border:1px dashed var(--borde-vidrio);border-radius:12px;background:transparent;color:var(--accent);font:inherit;font-size:14px}
+:root[data-theme="claro"] dialog.hoja{background:#fff;box-shadow:0 -10px 30px rgba(15,29,38,.16)}
+:root[data-theme="claro"] .hoja-cli:active{background:rgba(0,0,0,.04)}
+/* Órdenes: la lista fina de chats (todos los clientes mezclados, cada uno con su color) */
+#o-otros:empty{display:none}
+.chip-idea{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;margin:2px 0 8px;border-radius:999px;border:1px solid color-mix(in srgb,var(--violeta) 40%,transparent);background:color-mix(in srgb,var(--violeta) 12%,transparent);color:var(--text);font:inherit;font-size:12.5px}
+.tema-fila{position:relative;display:block;width:100%;margin:0 0 5px;padding:8px 12px 8px 15px;text-align:left;font:inherit;color:var(--text);background:var(--vidrio);border:1px solid var(--borde-vidrio);border-radius:14px;overflow:hidden;cursor:pointer;transition:transform .15s var(--suave)}
+.tema-fila::before{content:"";position:absolute;left:5px;top:9px;bottom:9px;width:3px;border-radius:2px;background:var(--c);box-shadow:0 0 8px color-mix(in srgb,var(--c) 60%,transparent)}
+.tema-fila:active{transform:scale(.985)}
+.tema-fila.pide{border-color:color-mix(in srgb,var(--warn) 45%,var(--borde-vidrio))}
+.tf-l1{display:flex;align-items:baseline;gap:8px}
+.tf-tit{flex:1;min-width:0;font-size:14.5px;font-weight:600;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tf-hora{flex:none;font-size:11px;color:var(--muted)}
+.tema-fila.nuevo .tf-hora{color:var(--accent);font-weight:600}
+.tema-fila.nuevo .tf-hora::before{content:"● ";font-size:9px;vertical-align:1px}
+.tf-l2{display:flex;align-items:center;gap:5px;margin-top:1px;font-size:12.5px;line-height:1.3;color:var(--muted);min-width:0}
+.tf-l2 b{flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:color-mix(in srgb,var(--c) 65%,var(--text))}
+.tf-txt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tf-pide{flex:none;font-size:10.5px;font-weight:700;color:#201600;background:var(--warn);border-radius:999px;padding:1px 7px}
+.tf-l2 .punto-vivo{flex:none}
+.tf-av{position:absolute;left:0;right:0;bottom:0;height:2px;background:linear-gradient(90deg,var(--c),color-mix(in srgb,var(--c) 30%,transparent));transform-origin:left;transform:scaleX(var(--p,0))}
+details.terminadas{margin-top:8px}
+details.terminadas>summary{list-style:none;font-size:12.5px;color:var(--muted);padding:6px 4px}
+details.terminadas>summary::-webkit-details-marker{display:none}
+details.terminadas .tema-fila{opacity:.72}
+:root[data-theme="claro"] .tema-fila{background:#fff;border-color:var(--line);box-shadow:0 1px 2px rgba(15,29,38,.05)}
+:root[data-theme="claro"] .tf-pide,:root[data-theme="claro"] .cp-otros{background:#f2c46d}
+/* el chat de un tema: barra con «← Órdenes» pegada arriba */
+.barra-chat{position:sticky;top:var(--alto-cabeza,0px);z-index:4;display:flex;align-items:center;gap:10px;margin:0 -12px 4px;padding:6px 12px 10px;background:linear-gradient(180deg,var(--bg) 72%,color-mix(in srgb,var(--bg) 0%,transparent))}
+.atras{flex:none;height:30px;padding:0 11px 0 9px;border-radius:999px;border:1px solid var(--borde-vidrio);background:var(--vidrio);color:var(--text);font:inherit;font-size:12.5px;font-weight:500}
+.atras:active{transform:scale(.96)}
+.bc-tit{min-width:0;flex:1}
+.bc-t{font-size:15px;font-weight:600;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bc-s{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted)}
+.bc-s::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--c)}
+#o-chat{display:flex;flex-direction:column;padding-bottom:150px}
+#o-chat .burbuja-yo{align-self:flex-end;margin:2px 0 6px;max-width:84%;padding:7px 11px}
+#o-chat .burbuja-al{align-self:flex-start;margin:2px 0 6px;max-width:92%;padding:8px 11px}
+#o-chat .respuesta{margin-top:0;font-size:inherit}
+.msg-hora{display:block;margin-top:2px;font-size:10.5px;opacity:.72;text-align:right}
+.burbuja-al.ya{font-size:13.5px;color:var(--muted)}
+.burbuja-al.ya b{color:var(--text);font-weight:600}
+.ver-antes{align-self:center;margin:2px 0 10px}
+.ver-pieza{margin-top:4px}.ver-pieza>summary{font-size:12.5px;color:var(--accent)}
+.acciones-chat{display:flex;gap:6px;margin:4px 0 8px}
+/* la pregunta de Alción (validar o dar el sí) y sus respuestas rápidas, chicas */
+.pregunta{border-color:color-mix(in srgb,var(--warn) 40%,var(--borde-vidrio))!important;box-shadow:0 0 18px color-mix(in srgb,var(--warn) 9%,transparent)}
+#o-chat .pregunta{max-width:96%}
+.pq-n{display:block;font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--warn);margin-bottom:2px}
+.pq-t{font-size:15px;line-height:1.4}
+.pq-detalle{margin-top:4px!important;font-size:13.5px!important;color:var(--muted)}
+.pq-pieza:empty{display:none}
+.pq-pieza{margin:8px 0 2px}
+.pq-pieza .media{max-height:56vh;border-radius:12px;margin:0}
+.pq-mas{margin-top:4px;font-size:12.5px}.pq-mas>summary{color:var(--muted)}
+.rapidas{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+.rap{height:30px;min-height:0;padding:0 12px;border-radius:999px;border:1px solid var(--borde-vidrio);background:rgba(255,255,255,.04);color:var(--text);font:inherit;font-size:13px;font-weight:500;line-height:1;white-space:nowrap;transition:transform .15s var(--suave)}
+.rap.si{background:var(--accent);border-color:var(--accent);color:var(--accent-texto);font-weight:600}
+.rap.no{color:var(--muted)}
+.rap:active{transform:scale(.95)}
+.rap:disabled{opacity:.5}
+.rapidas .mic{width:30px;height:30px;min-height:0;font-size:14px;padding:0}
+.pregunta [data-form-nota] textarea{min-height:40px;margin-top:8px;padding:8px 12px;font-size:14px;border-radius:14px}
+:root[data-theme="claro"] .rap{background:rgba(0,0,0,.03);border-color:var(--line)}
+:root[data-theme="claro"] .rap.si{background:var(--accent);color:#fff}
+/* carrusel dentro del chat: «3/6» chiquito y puntos que siguen la lámina */
+.carrusel .lam figcaption{top:6px;left:6px;font-size:11px;padding:2px 7px}
+.pregunta .carrusel .lam,.ver-pieza .carrusel .lam{width:78%}
+.puntos-car{display:flex;justify-content:center;gap:5px;margin:6px 0 0}
+.puntos-car i{width:5px;height:5px;border-radius:50%;background:var(--borde-vidrio);transition:transform .2s}
+.puntos-car i.on{background:var(--accent);transform:scale(1.35)}
+/* cabecera opaca (lo que pasa por debajo no se transparenta), aviso de la noche en una línea, aviso flotante sobre la caja */
+:root:not([data-theme="claro"]) .cabeza{background:linear-gradient(180deg,#0b1220,#0d1526)}
+.noche{display:flex;align-items:flex-start;gap:8px;padding:4px 12px;font-size:12.5px;border:0;border-top:1px solid color-mix(in srgb,var(--accent) 22%,transparent);background:transparent;max-height:40vh}
+.noche-d{flex:1;min-width:0}
+.noche-d>summary{list-style:none;line-height:28px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.noche-d>summary::-webkit-details-marker{display:none}
+.noche-d[open]>summary{white-space:normal;line-height:1.35;padding:6px 0 2px}
+.noche ul{margin:2px 0 6px;padding-left:18px}
+.noche .rap{flex:none;height:26px;font-size:12px;margin-top:1px}
+#toast{bottom:calc(158px + env(safe-area-inset-bottom))}
+.tf-l1 .estrellas{flex:none;font-size:8.5px;letter-spacing:1px;align-self:center}
+/* encargo 2.1: la pregunta es amable, sin dorado ni tono de alerta */
+.pregunta{border-color:color-mix(in srgb,var(--accent) 32%,var(--borde-vidrio))!important;box-shadow:none}
+.pq-n{color:var(--accent)}
+.tema-fila.pide{border-color:color-mix(in srgb,var(--accent) 30%,var(--borde-vidrio))}
+
+/* 2.1 (E3): los estilos de Crecimiento están en diseno.css (los usa también la computadora). */
+/* 2.1 (E3): la fila de gasto, batería y uso queda chica (una línea en un teléfono normal) */
+.barra-fila .barra-estado{font-size:11.5px;line-height:1.35;padding-top:4px;padding-bottom:4px}
+/* 2.1 (revisión E5): en un teléfono angosto la pastilla de la laptop dice solo el estado y el cliente sale entero */
+.chip-corto{display:none}
+@media (max-width:430px){#laptop .chip-largo{display:none}#laptop .chip-corto{display:inline}}
+/* y en los más angostos, letra un poco más chica en la marca y en el cliente («Discípulos de Cristo» entero) */
+@media (max-width:380px){header{gap:6px;padding-left:10px;padding-right:10px}header .marca{font-size:18px}header .cliente-pill{font-size:13.5px}}

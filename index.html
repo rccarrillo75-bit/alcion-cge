@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0e181c">
+<meta name="theme-color" content="#0b1220">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icono-192.png">
 <title>CGE · Alción</title>
@@ -12,6 +12,8 @@
 <script src="tema.js"></script>
 </head>
 <body>
+<!-- 2.1: aurora (manchas difuminadas que solo se mueven) debajo del cielo de estrellas -->
+<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
 <div class="cielo" aria-hidden="true"></div>
 <!-- 2.0.49: mientras conecta, o si la nube no contesta, la pantalla lo dice (antes quedaba solo el fondo) -->
 <div id="sin-nube" class="pantalla" hidden>
@@ -68,12 +70,14 @@
   <div id="noche" class="noche" hidden></div>
   <div class="barra-fila"><div id="estado-laptop" class="barra-estado"></div><button id="b-ajustes" class="tuerca" aria-label="Ajustes de la app" title="Ajustes de la app">⚙</button></div>
   </div>
+  <h1 id="titulo-vista" class="titulo-vista"></h1>
   <main id="vista"></main>
-  <nav>
+  <nav id="barra">
+    <span class="pastilla" aria-hidden="true"></span>
     <button data-v="inicio" hidden><i>◎</i>Hoy</button>
     <button data-v="ordenes" class="on"><i>✎</i>Órdenes</button>
     <button data-v="calendario"><i>▦</i>Calendario</button>
-    <button data-v="metricas"><i>▤</i>Métricas</button>
+    <button data-v="metricas"><i>↗</i>Crecimiento</button>
     <button data-v="bandeja" hidden><i>✉</i>Bandeja</button>
     <button data-v="capturar"><i>＋</i>Agregar</button>
   </nav>
@@ -97,6 +101,9 @@
 <script src="vendor/supabase.js"></script>
 <script src="sonidos.js"></script>
 <script src="guia.js"></script>
+<script src="crecimiento.js"></script>
+<script src="calendario.js"></script>
+<script src="agregar.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
