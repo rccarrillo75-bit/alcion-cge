@@ -1751,7 +1751,7 @@ async function vMetricasPintar(m) {
   { // 2.0.19 · Afuera → 2.1: «Ideas que tomamos de otros». La competencia nunca se compara con nosotros.
     const ae = d && d.analisis_externo;
     if (ae && !ae.base) aeH = `<div class="card sin-conexion" id="m-afuera"><b>💡 Ideas que tomamos de otros: falta el primer estudio</b><div class="peq">Primero se estudia la competencia, lo que buscan las personas, las tendencias y el lugar. Va primero en la cola${ae.encargado ? ' (ya está encargado en la laptop)' : ''}; mientras tanto el contenido sale igual, marcado con fiabilidad baja (−50 a −70 %).</div></div>`;
-    else if (ae && ae.base) aeH = `<details class="card" id="m-afuera"><summary><b>💡 Ideas que tomamos de otros</b> <small class="muted">· ${ae.tipo === 'base' ? 'análisis base' : 'ronda'} ${hace(ae.ultimo)} · lunes y jueves</small> <span class="ag-ver">Ver ▾</span></summary><div class="peq" style="white-space:pre-wrap;margin-top:8px">${mdLigero(ae.texto || '')}</div></details>`;
+    else if (ae && ae.base) aeH = `<details class="card" id="m-afuera"><summary><b>💡 Ideas que tomamos de otros</b> <small class="muted">· ${ae.tipo === 'base' ? 'análisis base' : 'ronda'} ${hace(ae.ultimo)} · ${h(ae.dias || 'lunes y jueves')}</small> <span class="ag-ver">Ver ▾</span></summary><div class="peq" style="white-space:pre-wrap;margin-top:8px">${mdLigero(ae.texto || '')}</div></details>`;
   }
   if (!d) viejo += '<p class="vacio">Sin métricas todavía. La laptop las sube cuando lee GoHighLevel y Meta.</p>';
   else {
@@ -2464,7 +2464,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.1.0';
+const VERSION_APP = '2.1.1';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
@@ -2685,14 +2685,28 @@ function extracto(t, n = 160) {
 // dice «sin cambios desde el …» (la computadora compara la huella de cada archivo).
 function sinCambios(r) { const a = (Array.isArray(r && r.archivos) ? r.archivos : []).filter(x => x && x.subido); return a.length > 0 && a.every(x => x.igual_desde); }
 function textoResultado(r) { return `Mira «${r.titulo}»${r.tipo ? ` (${r.tipo})` : ''} y di Me gusta, Cambiar o No. No se publica sin tu sí aparte.`; }
+// 3cd85685 / eafe08a6: los avisos de un mismo cliente (los que traen «tema · cliente») son UNA sola notificación: comparten
+// id (la nueva reemplaza a la anterior) y el título lleva el contador, «Discípulos de Cristo: 7 novedades».
+const GRUPOS_AVISO = {};
+function agruparAviso(titulo, cuerpo, ahora = Date.now()) {
+  const i = String(titulo).lastIndexOf(' · ');
+  if (i < 0) return null;
+  const cliente = String(titulo).slice(i + 3).trim(); if (!cliente) return null;
+  const g = GRUPOS_AVISO[cliente], vivo = g && ahora - g.t < 10800000;
+  const n = vivo ? g.n + 1 : 1, id = vivo ? g.id : idAviso++;
+  GRUPOS_AVISO[cliente] = { id, n, t: ahora };
+  return n < 2 ? { id, n, titulo, cuerpo } : { id, n, titulo: `${cliente}: ${n} novedades`, cuerpo: `${titulo}: ${cuerpo}` };
+}
 function avisar(titulo, cuerpo, clave, destino) {
   if (yaAvisado(titulo + '|' + cuerpo)) return;
   // 2.0.36: en segundo plano, lo que la laptop ya avisa por Firebase no se repite aquí
   if (S.enFondo && S.pushListo && /^(Alción pide tu sí|Valida una pieza|Nueva propuesta|Listo ·|No se pudo|Cliente creado|Maya)/.test(titulo)) return;
   try { Sonidos.sonar(/no se pudo|error|fall/i.test(titulo) ? 'negativo' : (/lista|creado|aprobad/i.test(titulo) ? 'positivo' : 'aviso')); } catch (e) { }
   try {
-    if (P.LocalNotifications) { const id = idAviso++; if (clave) AVISOS[clave] = id; return P.LocalNotifications.schedule({ notifications: [{ id, channelId: 'alcion-galactico', title: titulo, body: cuerpo, extra: { destino: destino || null } }] }); }
-    if (window.Notification && Notification.permission === 'granted') { const n = new Notification(titulo, { body: cuerpo }); n.onclick = () => { window.focus(); irA(destino); n.close(); }; return n; }
+    const grupo = agruparAviso(titulo, cuerpo);
+    if (grupo) { titulo = grupo.titulo; cuerpo = grupo.cuerpo; }
+    if (P.LocalNotifications) { const id = grupo ? grupo.id : idAviso++; if (clave && (!grupo || grupo.n < 2)) AVISOS[clave] = id; return P.LocalNotifications.schedule({ notifications: [{ id, channelId: 'alcion-galactico', title: titulo, body: cuerpo, extra: { destino: destino || null } }] }); }
+    if (window.Notification && Notification.permission === 'granted') { const n = new Notification(titulo, { body: cuerpo, tag: grupo ? 'cge-' + grupo.id : undefined }); n.onclick = () => { window.focus(); irA(destino); n.close(); }; return n; }
   } catch (e) { }
   toast(titulo + ': ' + cuerpo);
 }
