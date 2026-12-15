@@ -1129,10 +1129,10 @@ function tituloCorto(t) {
 // el mensaje llegó y de que ella lo va a responder. La respuesta en sí siempre la escribe Alción.
 function avisoEspera(o) {
   if (o.respuesta || !['nueva', 'en_cola', 'en_curso'].includes(o.estado)) { const e = estadoOrden(o); return e ? `<div class="peq muted" style="margin-bottom:4px">${h(e)}</div>` : ''; }
-  const t = o.estado === 'nueva'
-    ? (S.laptopViva ? '📨 Tu mensaje ya llegó. Un momento: Alción lo va a leer y te contesta.' : '📨 Tu mensaje ya llegó a la nube. Alción lo lee y te contesta en cuanto se prenda la computadora.')
-    : o.estado === 'en_cola' ? `📥 Alción ya tiene tu mensaje. Te contesta en cuanto termine lo que está haciendo. <span class="muted">(${h(rotuloCola(o))})</span>`
-    : `<span class="pensando"><i></i><i></i><i></i></span> Alción está leyendo tu mensaje y preparando su respuesta…${o.paso ? ` <span class="muted">(${h(o.paso)})</span>` : ''}`;
+  // 2.1.2 (Raúl, 15-dic): como WhatsApp, sin frases hechas: ✓ enviado · ✓✓ recibido por Alción · tres puntos = trabajando
+  const t = o.estado === 'nueva' ? '<span class="tick" title="Enviado">✓</span>'
+    : o.estado === 'en_cola' ? `<span class="tick ok" title="Recibido">✓✓</span> <span class="muted">${h(rotuloCola(o))}</span>`
+    : `<span class="pensando"><i></i><i></i><i></i></span>${o.paso ? ` <span class="muted">${h(o.paso)}</span>` : ''}`;
   return `<div class="peq">${t}</div>`;
 }
 function rotuloCola(o) {
@@ -1608,7 +1608,9 @@ async function pintarChat(primera) {
   const quien = o => o.origen === 'revisor' ? '🔎 revisor del día' : (o.creado_por && o.creado_por !== S.usuario.id && S.yo.correos[o.creado_por]) ? 'pidió ' + S.yo.correos[o.creado_por] : '';
   const items = [];
   for (const o of os) {
-    items.push([o.creada, `<div class="burbuja-yo" data-dest="t${h(o.id)}">${o.origen==='voz'?'🎙 ':''}${h(o.texto)}<span class="msg-hora">${hace(o.creada)}${quien(o) ? ' · ' + h(quien(o)) : ''}</span></div>`]);
+    // 2.1.2 (Raúl, 15-dic): lo que el sistema escribe solo (al aprobar, reabrir, etc.) ya no parece un mensaje tuyo
+    if (esAutomatica(o)) items.push([o.creada, `<div class="nota-auto muted peq" data-dest="t${h(o.id)}">⚙ Automático · ${h(resumenAutomatica(o))} · ${hace(o.creada)}</div>`]);
+    else items.push([o.creada, `<div class="burbuja-yo" data-dest="t${h(o.id)}">${o.origen==='voz'?'🎙 ':''}${h(o.texto)}<span class="msg-hora">${hace(o.creada)}${quien(o) ? ' · ' + h(quien(o)) : ''}</span></div>`]);
     const resp = avisoEspera(o) + (o.respuesta ? `<div class="respuesta">${mdLigero(o.respuesta)}</div>` : '') + accionesCola(o);
     if (resp) items.push([o.terminada || o.creada, `<div class="burbuja-al" data-k="respuesta-${h(o.id)}">${resp}</div>`]);
   }
@@ -1946,7 +1948,7 @@ async function vCapturar() {
   // 2.1 (E4): el cliente se elige ahí mismo («Para»), con su color; tocar otro cambia el cliente de toda la app.
   m.innerHTML = `<h2>Agregar a ${h(nombreNegocio(S.negocio))}</h2>
     <div class="card">${agPara(S.negocios.map(n => ({ id: n.id, nombre: n.nombre, color: colorNeg(n.id) })), S.negocio)}<p class="peq muted" style="margin-top:0">¿Qué quieres agregar?</p>
-    <div class="ag-tabs" role="tablist">${[['material', 'Material'], ['libro', 'Libro'], ['competidor', 'Competidor'], ['plantillas', 'Estilos']].map(([k, t]) =>
+    <div class="ag-tabs" role="tablist">${[['material', 'Material'], ['libro', 'Libro'], ['competidor', 'Competidor'], ['enlace', 'Enlace'], ['plantillas', 'Estilos']].map(([k, t]) =>
       `<button type="button" role="tab" aria-selected="${k === que}" class="ag-tab" data-ag="${k}">${t}</button>`).join('')}</div>
     <div id="ag-cuerpo" style="margin-top:10px"></div></div>
     <h2>Competidores</h2><div id="ag-comp"><p class="vacio">Cargando…</p></div>
@@ -1955,6 +1957,20 @@ async function vCapturar() {
   m.querySelectorAll('[data-ag]').forEach(b => b.onclick = () => { S.agregarQue = b.dataset.ag; vCapturar(); });
   m.querySelectorAll('[data-para]').forEach(b => b.onclick = () => { if (b.dataset.para !== S.negocio) cambiarNegocio(b.dataset.para); });
   const c = $('#ag-cuerpo');
+  if (que === 'enlace') {
+    c.innerHTML = `<p class="peq" style="margin-top:0">Un video, una página o algo que viste y quieres que Alción conozca para este cliente.</p>
+      <input id="ag-url" placeholder="https://…" style="width:100%" inputmode="url" autocapitalize="off">
+      <textarea id="ag-url-nota" rows="2" style="margin-top:8px" placeholder="¿Qué quieres que haga con él? (opcional)"></textarea>
+      <div class="fila" style="margin-top:8px"><button class="btn" id="ag-url-btn">🔗 Enviar el enlace</button></div>`;
+    $('#ag-url-btn').onclick = async () => {
+      const url = $('#ag-url').value.trim(), nota = $('#ag-url-nota').value.trim();
+      if (!/^https?:\/\/\S+\.\S+/.test(url)) return toast('Pega el enlace completo (empieza con https://).');
+      const { error } = await sb.from('capturas').insert({ negocio: S.negocio, ruta: `${S.negocio}/pedido/${crypto.randomUUID()}`, nombre: 'Enlace: ' + url.slice(0, 80), tipo: null, nota: ('Enlace para analizar: ' + url + (nota ? ' · ' + nota : '')).slice(0, 2000), creado_por: S.usuario.id });
+      if (error) return toast('No se pudo enviar: ' + errorNube(error));
+      toast('Enlace enviado a Alción.'); $('#ag-url').value = ''; $('#ag-url-nota').value = ''; listaCapturas();
+    };
+    listasAgregar(); listaCapturas(); return;
+  }
   if (que === 'plantillas') { plantillasTel(c); listasAgregar(); listaCapturas(); return; }
   if (que === 'material') {
     c.innerHTML = `<p class="peq" style="margin-top:0">Fotos, videos o audios para las piezas de este cliente.</p>
@@ -2464,7 +2480,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.1.1';
+const VERSION_APP = '2.1.2';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
@@ -2697,8 +2713,19 @@ function agruparAviso(titulo, cuerpo, ahora = Date.now()) {
   GRUPOS_AVISO[cliente] = { id, n, t: ahora };
   return n < 2 ? { id, n, titulo, cuerpo } : { id, n, titulo: `${cliente}: ${n} novedades`, cuerpo: `${titulo}: ${cuerpo}` };
 }
+// 2.1.2: texto que el sistema crea solo (aprobaciones, reaperturas): se muestra como nota automática, sin burbuja tuya.
+const AUTO_RE = /^\s*(El propietario aprobó|Pieza aprobada:|↑ Reabierta por el revisor)|\(Nace de «/;
+function esAutomatica(o) { return o.origen === 'revisor' || AUTO_RE.test(String(o.texto || '')); }
+function resumenAutomatica(o) {
+  const t = String(o.texto || ''), m = t.match(/«([^»]{1,90})»/);
+  if (/^\s*Pieza aprobada/.test(t) || /^\s*El propietario aprobó/.test(t)) return 'aprobaste' + (m ? ' «' + m[1] + '»' : '') + ' y Alción sigue con lo que toca';
+  return t.replace(/\s+/g, ' ').slice(0, 90);
+}
+// 2.1.2 (Raúl, 15-dic): suenan y avisan SOLO los avisos que necesitan algo de ti; el resto queda como mensaje en pantalla, sin sonido.
+const AVISO_IMPORTANTE = /^(Alción pide tu sí|Valida una pieza|Nueva propuesta|Listo ·|No se pudo)/;
 function avisar(titulo, cuerpo, clave, destino) {
   if (yaAvisado(titulo + '|' + cuerpo)) return;
+  if (!AVISO_IMPORTANTE.test(titulo)) { toast(titulo + ': ' + cuerpo); return; }
   // 2.0.36: en segundo plano, lo que la laptop ya avisa por Firebase no se repite aquí
   if (S.enFondo && S.pushListo && /^(Alción pide tu sí|Valida una pieza|Nueva propuesta|Listo ·|No se pudo|Cliente creado|Maya)/.test(titulo)) return;
   try { Sonidos.sonar(/no se pudo|error|fall/i.test(titulo) ? 'negativo' : (/lista|creado|aprobad/i.test(titulo) ? 'positivo' : 'aviso')); } catch (e) { }
