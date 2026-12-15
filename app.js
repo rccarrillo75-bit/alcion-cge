@@ -846,7 +846,7 @@ async function vConversaciones() {
     if (!vigente()) return;
     pintarSin(zona, `<button class="ghost" id="t-todas">← Todas</button><h2>${h(r.nombre)} · ${h(nombreNegocio(tema.negocio))}</h2>
       ${(tema.mas ?? pagina.mas) ? '<button class="ghost" id="t-anteriores">Ver mensajes anteriores</button>' : ''}
-      <div id="t-mensajes">${turnos.slice().reverse().map(o => `<div class="burbuja-yo" data-k="yo-${h(o.id)}">${h(o.texto)}<div class="muted peq">${hace(o.creada)}</div></div>
+      <div id="t-mensajes">${unirPartesUI(turnos).slice().reverse().map(o => `<div class="burbuja-yo" data-k="yo-${h(o.id)}">${h(o.texto)}<div class="muted peq">${hace(o.creada)}</div></div>
         <div class="burbuja-al" data-k="al-${h(o.id)}">${avisoEspera(o)}${o.respuesta ? mdLigero(o.respuesta) : ''}</div>`).join('')}</div>
       <div class="chat-compositor" data-k="${h(tema.hilo)}">
         ${primera ? `<details class="solicitudes-tema" data-k="solicitudes"><summary>${pendientes.length === 1 ? 'Tienes 1 solicitud pendiente' : 'Tienes ' + pendientes.length + ' solicitudes pendientes'}</summary>
@@ -953,7 +953,44 @@ function claveBorrador() {
   const hilo = S.respondiendo?.negocio === S.negocio ? S.respondiendo.hilo : '';
   return JSON.stringify([S.usuario?.id, S.negocio, hilo]);
 }
+// 2.1 (4660dff2): la nube guarda hasta 4000 caracteres por orden. Un mensaje más largo se manda en partes marcadas
+// «⟦parte 2/3 · abc12345⟧» y la computadora (ciclo_vida.unir_partes) las junta en UNA sola orden; aquí también se ven juntas.
+const MAX_PARTE = 3800, PARTE_UI = /^⟦parte (\d+)\/(\d+) · ([0-9a-f]{8})⟧\n?/;
+function partirTexto(texto, max = MAX_PARTE) {
+  const partes = [];
+  let resto = String(texto);
+  while (resto.length > max) {
+    const v = resto.slice(0, max);
+    let corte = Math.max(v.lastIndexOf('\n\n'), v.lastIndexOf('\n'), v.lastIndexOf('. '), v.lastIndexOf(' '));
+    if (corte < max * 0.5) corte = max - 1;
+    partes.push(resto.slice(0, corte + 1)); resto = resto.slice(corte + 1);
+  }
+  if (resto) partes.push(resto);
+  return partes;
+}
+function unirPartesUI(lista) {
+  const g = new Map();
+  (lista || []).forEach(o => { const m = PARTE_UI.exec(String(o.texto || '')); if (m) { const k = o.negocio + m[3]; if (!g.has(k)) g.set(k, []); g.get(k).push([+m[1], o]); } });
+  const fuera = new Set(), cabeza = new Map();
+  g.forEach(ps => { ps.sort((a, b) => a[0] - b[0]); cabeza.set(ps[0][1].id, { ...ps[0][1], texto: ps.map(p => String(p[1].texto).replace(PARTE_UI, '')).join('') }); ps.slice(1).forEach(p => fuera.add(p[1].id)); });
+  return (lista || []).filter(o => !fuera.has(o.id)).map(o => cabeza.get(o.id) || o);
+}
+const gruposLargos = new Map();
 async function enviarOrden(texto, extra) {
+  if (String(texto).length > 4000) {
+    const partes = partirTexto(texto);
+    if (!gruposLargos.has(texto)) gruposLargos.set(texto, Array.from(globalThis.crypto?.getRandomValues?.(new Uint8Array(4)) || [1, 2, 3, 4], b => b.toString(16).padStart(2, '0')).join(''));
+    const grupo = gruposLargos.get(texto);
+    for (let i = 0; i < partes.length; i++) {
+      const res = await enviarOrdenUna(`⟦parte ${i + 1}/${partes.length} · ${grupo}⟧\n${partes[i]}`, extra);
+      if (res.error) return res;
+    }
+    gruposLargos.delete(texto);
+    return { error: null };
+  }
+  return enviarOrdenUna(texto, extra);
+}
+async function enviarOrdenUna(texto, extra) {
   const r = S.respondiendo && S.respondiendo.negocio === S.negocio ? S.respondiendo : null;
   const fila = { negocio: S.negocio, texto, origen: S.porVoz ? 'voz' : 'texto', creado_por: S.usuario.id, ...(r ? { hilo: r.hilo, titulo: r.titulo.slice(0, 120) } : {}), ...(extra || {}) };
   const llave = JSON.stringify(fila);
@@ -1263,6 +1300,13 @@ async function vistaArchivos(archivos) {
       : `<video class="media" src="${h(a.url)}" data-ruta="${h(a.ruta)}" controls playsinline preload="none" poster="" onerror="videoFallo(this)"></video>`)
       + `<div class="peq"><a href="${h(a.url)}" data-abrir="${h(a.ruta)}" onclick="abrirVideo(event, this)" target="_blank" rel="noopener" style="color:var(--acc)">▶ Abrir el video aparte</a></div>`;
     else if (t.startsWith('audio/')) html += `<audio src="${h(a.url)}" controls style="width:100%"></audio>`;
+    // 2.1.3 (Raúl, 15-dic: «el guion se ve en letras chiquitísimas»): un guion o copy (.md / .txt) se lee aquí mismo,
+    // con letra normal y líneas que bajan según la pantalla, no como archivo crudo.
+    else if (/\.(md|txt)$/i.test(a.nombre || a.ruta || '') || /^text\//.test(t)) {
+      let txt = ''; try { const r = await fetch(a.url); if (r.ok) txt = await r.text(); } catch (e) { }
+      html += txt ? `<div class="doc-leer"><div class="peq muted">📄 ${h(a.nombre)}</div><div style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px;line-height:1.6;max-height:70vh;overflow:auto;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.04)">${mdLigero(txt.slice(0, 30000))}</div></div>`
+        : `<div class="peq"><a href="${h(a.url)}" target="_blank" style="color:var(--acc)">Abrir ${h(a.nombre)}</a></div>`;
+    }
     else if (!t.startsWith('image/')) html += `<div class="peq"><a href="${h(a.url)}" target="_blank" style="color:var(--acc)">Abrir ${h(a.nombre)}</a></div>`;
   }
   const faltan = (archivos || []).filter(a => !a.subido);
@@ -1389,6 +1433,10 @@ const Temas = {
   firma: os => { const u = os.find(x => x.estado==='lista'&&x.respuesta); return u ? u.id + ':' + String(u.respuesta).length : ''; },
   nuevo(k, os) { const f = this.firma(os); return !!f && this.leer('temas-vistos')[k] !== f; },
   visto(k, f) { const v = this.leer('temas-vistos'); delete v[k]; v[k] = f; this.guardar('temas-vistos', v); },
+  // 2.1.3 (Raúl, 15-dic: «se me va para arriba, para abajo»): cada tema se ordena por la fecha en que apareció; nada se mueve solo
+  nacio(k, f) { const v = this.leer('temas-nacio'); if (!v[k] && f) { v[k] = f; localStorage.setItem('temas-nacio', JSON.stringify(Object.fromEntries(Object.entries(v).slice(-800)))); } return v[k] || f || ''; },
+  limpias() { try { return new Set(JSON.parse(localStorage.getItem('temas-limpias')) || []); } catch (e) { return new Set(); } },
+  limpiar(ks) { const s = this.limpias(); ks.forEach(k => s.add(k)); localStorage.setItem('temas-limpias', JSON.stringify([...s].slice(-1500))); },
   irA(d) { const x = d.querySelector('[data-aqui]') || [...d.querySelectorAll('.burbuja-al,.burb-al')].pop(); if (x) { x.style.scrollMarginTop = '120px'; x.scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
 };
 const paginasTema = new Map(), temasAbiertos = new Map(), turnosVistos = new Set();
@@ -1537,9 +1585,10 @@ async function pintarOrdenes() {
     const conRespuesta = os.find(o => o.respuesta);
     const linea = vivo && !pide ? (estadoOrden(ult) || 'En curso') : conRespuesta ? vistaPrevia(conRespuesta.respuesta) : vistaPrevia(ult.texto);
     const cuando = os.reduce((x, o) => [o.creada, o.terminada].filter(Boolean).reduce((a, b) => a > b ? a : b, x), '');
-    return { k, negocio: raiz.negocio || ult.negocio, titulo, pide, vivo, linea, cuando, nuevo: Temas.nuevo(k, os),
+    const nace = Temas.nacio(k, os.reduce((x, o) => !x || o.creada < x ? o.creada : x, ''));
+    return { k, negocio: raiz.negocio || ult.negocio, titulo, pide, vivo, linea, cuando, nace, nuevo: Temas.nuevo(k, os),
              av: av && av.porcentaje != null ? av.porcentaje : etapaDe(os) * 33, listo: etapaDe(os) >= 3 && !vivo && !pide };
-  }).sort((a, b) => (b.pide > 0) - (a.pide > 0) || b.vivo - a.vivo || b.cuando.localeCompare(a.cuando));
+  }).sort((a, b) => b.nace.localeCompare(a.nace));
   S.pendientesPorCliente = {};
   for (const t of temas) if (t.pide) S.pendientesPorCliente[t.negocio] = (S.pendientesPorCliente[t.negocio] || 0) + t.pide;
   // cada fila es un tema (data-k), con su barra de avance abajo (encargo 2.1: «barra de avance y lo terminado plegado»)
@@ -1547,10 +1596,22 @@ async function pintarOrdenes() {
     + `<span class="tf-l1"><span class="tf-tit">${h(t.titulo)}</span><span class="tf-hora">${t.cuando ? h(hace(t.cuando)) : ''}</span></span>`
     + `<span class="tf-l2"><b>${h(nombreNegocio(t.negocio))}</b><span class="tf-txt">· ${h(t.linea)}</span>${t.pide ? `<span class="tf-pide">${t.pide} te ${t.pide === 1 ? 'espera' : 'esperan'}</span>` : t.vivo ? '<span class="punto-vivo"></span>' : ''}</span>`
     + (t.listo ? '' : `<span class="tf-av" style="--p:${Math.max(0.04, Math.min(100, t.av) / 100)}"></span>`) + '</button>';
-  const abiertos = temas.filter(t => !t.listo), listos = temas.filter(t => t.listo);
+  // 2.1.3 (Raúl, 15-dic): arriba SOLO el cliente elegido (sus pendientes y, plegados, sus terminados); abajo «Otros
+  // clientes», cada uno cerrado con lo que le espera. Tocar un tema de otro cliente lo abre y cambia el cliente.
+  const mios = temas.filter(t => t.negocio === S.negocio), limpias = Temas.limpias();
+  const abiertos = mios.filter(t => !t.listo), listos = mios.filter(t => t.listo && !limpias.has(t.k));
+  const otros = S.negocios.filter(n => n.id !== S.negocio).map(n => ({ n, ts: temas.filter(t => t.negocio === n.id && !t.listo) })).filter(x => x.ts.length);
+  const abiertosOtros = new Set([...lista.querySelectorAll('details.otro-cli[open]')].map(d => d.dataset.neg));
   const terminadasAbierta = lista.querySelector('details.terminadas')?.open ? ' open' : '';
-  pintarSin($('#o-lista'), (abiertos.length ? abiertos.map(fila).join('') : `<p class="vacio">${temas.length ? 'Nada pendiente: todo está listo.' : (puede('ordenar') ? 'Todavía no hay órdenes. Escríbele a Alción aquí abajo.' : 'Todavía no hay órdenes.')}</p>`)
-    + (listos.length ? `<details class="terminadas"${terminadasAbierta}><summary>Terminadas (${listos.length}) ›</summary>${listos.map(fila).join('')}</details>` : ''));
+  pintarSin($('#o-lista'), `<div class="peq muted" style="margin:4px 2px 6px">Pendientes · <b style="color:${colorNeg(S.negocio)}">${h(nombreNegocio(S.negocio))}</b></div>`
+    + (abiertos.length ? abiertos.map(fila).join('') : `<p class="vacio">${mios.length ? 'Nada pendiente en este cliente.' : (puede('ordenar') ? 'Todavía no hay órdenes de este cliente. Escríbele a Alción aquí abajo.' : 'Todavía no hay órdenes.')}</p>`)
+    + (listos.length ? `<details class="terminadas"${terminadasAbierta}><summary>Terminados (${listos.length}) ›</summary><button class="ghost chico" id="o-limpiar" style="margin:6px 0">🧹 Limpiar terminados</button>${listos.map(fila).join('')}</details>` : '')
+    + (otros.length ? `<div class="peq muted" style="margin:18px 2px 6px">Otros clientes</div>` + otros.map(({ n, ts }) => {
+        const esperan = ts.reduce((s, t) => s + t.pide, 0);
+        return `<details class="card otro-cli" data-neg="${h(n.id)}"${abiertosOtros.has(n.id) ? ' open' : ''} style="padding:10px 12px"><summary style="display:flex;gap:8px;align-items:center"><b style="flex:1;color:${colorNeg(n.id)}">${h(n.nombre)}</b><span class="peq muted">${ts.length} pendiente${ts.length === 1 ? '' : 's'}</span>${esperan ? `<span class="tf-pide">${esperan} te ${esperan === 1 ? 'espera' : 'esperan'}</span>` : ''}</summary>`
+          + `${ts.map(fila).join('')}<button class="btn chico" data-cambiar-neg="${h(n.id)}" style="margin-top:8px">Trabajar en ${h(n.nombre)}</button></details>`;
+      }).join('') : ''));
+  { const l = $('#o-limpiar'); if (l) l.onclick = e => { e.preventDefault(); Temas.limpiar(listos.map(t => t.k)); pintarOrdenes(); }; }
   lista.querySelectorAll('[data-tema]').forEach(b => b.onclick = () => abrirChat(b.dataset.tema, b.dataset.neg, b.dataset.tit, Number(b.dataset.pide) || 0));
 }
 // ---------- el chat de un tema ----------
@@ -1558,7 +1619,7 @@ const piezasChat = new Map();
 function preguntaValidacion(r, n, total) {
   const cab = `${total > 1 ? `<span class="pq-n">${n} de ${total}</span>` : ''}`;
   const botones = puede('aprobar', r.negocio)
-    ? `<div class="rapidas"><button class="rap si" data-rv="${h(r.id)}" data-d="me_gusta">Me encanta 👍</button><button class="rap" data-rv="${h(r.id)}" data-d="cambiar">Cambiar algo</button><button class="rap no" data-rv="${h(r.id)}" data-d="no">No</button></div>`
+    ? `<div class="rapidas"><button class="rap si" data-rv="${h(r.id)}" data-d="me_gusta">Sí</button><button class="rap" data-rv="${h(r.id)}" data-d="cambiar">Sí, con cambios</button><button class="rap no" data-rv="${h(r.id)}" data-d="no">No</button></div>`
     : `<p class="peq muted">La aprobación es del administrador: ya le llegó.</p>${puede('ordenar', r.negocio) ? `<div class="rapidas"><button class="rap" data-rv="${h(r.id)}" data-d="cambiar">Pedir un cambio</button></div>` : ''}`;
   return `<div class="burbuja-al pregunta" data-aqui data-dest="r${h(r.id)}">${cab}<div class="pq-t">¿Te gusta <b>${h(r.titulo || 'esta pieza')}</b>?</div>
     ${r.detalle ? `<div class="respuesta pq-detalle">${mdLigero(r.detalle)}</div>` : ''}<div class="pq-pieza" data-pieza="${h(r.id)}"></div>${botones}</div>`;
@@ -1574,7 +1635,7 @@ function preguntaPermiso(a, n, total, suelta = false) {
     <div class="rapidas" data-decision><button class="rap si" data-permiso="${h(a.id)}" data-si="1">${publicar ? 'Sí, ese día' : 'Sí, adelante'}</button><button class="rap" data-nota="abrir">${publicar ? 'Otro día' : 'No, con una nota'}</button><button class="rap no" data-permiso="${h(a.id)}">No</button></div>
     <div data-form-nota ${notasPermisos.has(a.id) ? '' : 'hidden'}><textarea class="caja-crece" rows="2" maxlength="1000" aria-label="Tu nota para Alción" placeholder="${publicar ? '¿Qué día y a qué hora la prefieres?' : 'Esto no se hace. Escribe qué quieres en su lugar…'}"></textarea><div class="rapidas">${microfonoRespuesta()}<button class="rap si" data-permiso="${h(a.id)}" data-nota="enviar">Enviar</button></div></div></div>`;
 }
-const RESPUESTA_DADA = { me_gusta: 'Me encanta 👍', cambiar: 'Cambiar algo', no: 'No', aprobada: 'Sí, adelante', rechazada: 'No' };
+const RESPUESTA_DADA = { me_gusta: 'Sí', cambiar: 'Sí, con cambios', no: 'No', aprobada: 'Sí, adelante', rechazada: 'No' };
 async function pintarChat(primera) {
   const c = S.chat, zona = $('#o-chat'), rev = ++revisionTemas; if (!zona || !c) return;
   const vigente = () => S.chat === c && zona === $('#o-chat') && rev === revisionTemas;
@@ -1607,7 +1668,7 @@ async function pintarChat(primera) {
   // la conversación en orden: tus mensajes, lo que contestó Alción y las preguntas ya respondidas, con tu respuesta
   const quien = o => o.origen === 'revisor' ? '🔎 revisor del día' : (o.creado_por && o.creado_por !== S.usuario.id && S.yo.correos[o.creado_por]) ? 'pidió ' + S.yo.correos[o.creado_por] : '';
   const items = [];
-  for (const o of os) {
+  for (const o of unirPartesUI(os)) {
     // 2.1.2 (Raúl, 15-dic): lo que el sistema escribe solo (al aprobar, reabrir, etc.) ya no parece un mensaje tuyo
     if (esAutomatica(o)) items.push([o.creada, `<div class="nota-auto muted peq" data-dest="t${h(o.id)}">⚙ Automático · ${h(resumenAutomatica(o))} · ${hace(o.creada)}</div>`]);
     else items.push([o.creada, `<div class="burbuja-yo" data-dest="t${h(o.id)}">${o.origen==='voz'?'🎙 ':''}${h(o.texto)}<span class="msg-hora">${hace(o.creada)}${quien(o) ? ' · ' + h(quien(o)) : ''}</span></div>`]);
@@ -1633,7 +1694,18 @@ async function pintarChat(primera) {
   const cerca = innerHeight + scrollY >= document.documentElement.scrollHeight - 160;
   const anteriores = (p.masPrevias ?? p.mas) ? `<button class="rap ver-antes" data-anteriores="${h(c.k)}">Ver mensajes anteriores</button>` : '';
   const atajos = puede('ordenar', c.negocio) && !total ? `<div class="acciones-chat"><button class="rap" data-rapido="que" data-hilo="${h(c.k)}" data-tit="${h(c.titulo)}">¿En qué va?</button><button class="rap" data-rapido="termina" data-hilo="${h(c.k)}" data-tit="${h(c.titulo)}">Termínalo</button></div>` : '';
-  pintarSin(zona, anteriores + items.map(x => x[1]).join('') + pregunta + atajos);
+  // 2.1.3 (Raúl, 15-dic: «tengo que tener un botón que me diga terminar este chat»): siempre a mano, con su motivo
+  const terminar = puede('ordenar', c.negocio) ? `<details class="cerrar-chat"><summary class="rap">Terminar este chat</summary><div class="rapidas" style="margin-top:6px">${[['hecho', '✔ Terminado'], ['no_funciono', 'No funcionó'], ['incompleto', 'Quedó incompleto'], ['no_se_puede', 'No se va a poder'], ['no_vigente', 'Ya no está vigente']].map(([m, x]) => `<button class="rap" data-cerrar-mot="${m}">${x}</button>`).join('')}</div></details>` : '';
+  pintarSin(zona, anteriores + items.map(x => x[1]).join('') + pregunta + atajos + terminar);
+  zona.querySelectorAll('[data-cerrar-mot]').forEach(b => b.onclick = async () => {
+    const MOT = { hecho: 'Terminado', no_funciono: 'No funcionó', incompleto: 'Quedó incompleto', no_se_puede: 'No se va a poder hacer', no_vigente: 'Ya no está vigente' };
+    b.disabled = true;
+    const filtro = `id.eq.${c.k},hilo.eq.${c.k}`;
+    const r1 = await sb.from('ordenes').update({ estado: 'cancelada', motivo: `Cerrado por el propietario: ${MOT[b.dataset.cerrarMot]}.` }).or(filtro).in('estado', ['nueva', 'en_cola']);
+    const r2 = await sb.from('ordenes').update({ etapa: 3 }).or(filtro);
+    if (r1.error || r2.error) { b.disabled = false; return toast('No se pudo terminar: ' + errorNube(r1.error || r2.error)); }
+    toast('Chat terminado: ' + MOT[b.dataset.cerrarMot].toLowerCase() + '.'); cerrarChat();
+  });
   // la pieza que se pregunta se ve grande dentro del chat (carrusel deslizable con «3/6», video o imagen)
   if (total && preguntas[0][0] === 'v') {
     const r = preguntas[0][1], caja = zona.querySelector(`[data-pieza="${CSS.escape(r.id)}"]`);
@@ -2480,7 +2552,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.1.2';
+const VERSION_APP = '2.1.3';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
