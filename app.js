@@ -1668,6 +1668,8 @@ async function pintarChat(primera) {
   // la conversación en orden: tus mensajes, lo que contestó Alción y las preguntas ya respondidas, con tu respuesta
   const quien = o => o.origen === 'revisor' ? '🔎 revisor del día' : (o.creado_por && o.creado_por !== S.usuario.id && S.yo.correos[o.creado_por]) ? 'pidió ' + S.yo.correos[o.creado_por] : '';
   const items = [];
+  const explicacion = explicacionAutomatica(os);
+  if (explicacion) items.push(['', `<div class="nota-auto peq" data-k="explica-auto">ℹ️ ${h(explicacion)}</div>`]);
   for (const o of unirPartesUI(os)) {
     // 2.1.2 (Raúl, 15-dic): lo que el sistema escribe solo (al aprobar, reabrir, etc.) ya no parece un mensaje tuyo
     if (esAutomatica(o)) items.push([o.creada, `<div class="nota-auto muted peq" data-dest="t${h(o.id)}">⚙ Automático · ${h(resumenAutomatica(o))} · ${hace(o.creada)}</div>`]);
@@ -1693,7 +1695,7 @@ async function pintarChat(primera) {
   if (total) { const [tipo, x] = preguntas[0]; pregunta = tipo === 'v' ? preguntaValidacion(x, 1, total) : preguntaPermiso(x, 1, total); }
   const cerca = innerHeight + scrollY >= document.documentElement.scrollHeight - 160;
   const anteriores = (p.masPrevias ?? p.mas) ? `<button class="rap ver-antes" data-anteriores="${h(c.k)}">Ver mensajes anteriores</button>` : '';
-  const atajos = puede('ordenar', c.negocio) && !total ? `<div class="acciones-chat"><button class="rap" data-rapido="que" data-hilo="${h(c.k)}" data-tit="${h(c.titulo)}">¿En qué va?</button><button class="rap" data-rapido="termina" data-hilo="${h(c.k)}" data-tit="${h(c.titulo)}">Termínalo</button></div>` : '';
+  const atajos = puede('ordenar', c.negocio) && !total && !explicacion ? `<div class="acciones-chat"><button class="rap" data-rapido="que" data-hilo="${h(c.k)}" data-tit="${h(c.titulo)}">¿En qué va?</button><button class="rap" data-rapido="termina" data-hilo="${h(c.k)}" data-tit="${h(c.titulo)}">Termínalo</button></div>` : '';
   // 2.1.3 (Raúl, 15-dic: «tengo que tener un botón que me diga terminar este chat»): siempre a mano, con su motivo
   const terminar = puede('ordenar', c.negocio) ? `<details class="cerrar-chat"><summary class="rap">Terminar este chat</summary><div class="rapidas" style="margin-top:6px">${[['hecho', '✔ Terminado'], ['no_funciono', 'No funcionó'], ['incompleto', 'Quedó incompleto'], ['no_se_puede', 'No se va a poder'], ['no_vigente', 'Ya no está vigente']].map(([m, x]) => `<button class="rap" data-cerrar-mot="${m}">${x}</button>`).join('')}</div></details>` : '';
   pintarSin(zona, anteriores + items.map(x => x[1]).join('') + pregunta + atajos + terminar);
@@ -2552,7 +2554,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.1.3';
+const VERSION_APP = '2.1.4';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
@@ -2788,6 +2790,16 @@ function agruparAviso(titulo, cuerpo, ahora = Date.now()) {
 // 2.1.2: texto que el sistema crea solo (aprobaciones, reaperturas): se muestra como nota automática, sin burbuja tuya.
 const AUTO_RE = /^\s*(El propietario aprobó|Pieza aprobada:|↑ Reabierta por el revisor)|\(Nace de «/;
 function esAutomatica(o) { return o.origen === 'revisor' || AUTO_RE.test(String(o.texto || '')); }
+// 2.1 (2324f0b4: «No entiendo qué es este chat»): un hilo que el sistema abrió solo dice en una frase qué es y que no hay
+// que responder. Solo si TODO el hilo es automático: en cuanto el propietario escribe algo, ya es una conversación.
+function explicacionAutomatica(ordenes) {
+  const l = unirPartesUI((ordenes || []).filter(Boolean));
+  if (!l.length || !l.every(esAutomatica)) return '';
+  const t = String(l[0].titulo || '').trim();
+  if (l.every(o => o.origen === 'revisor')) return `Revisión automática${t ? ' · ' + t : ''}: la hizo Alción sola. No hace falta que respondas.`;
+  if (l.some(o => /^\s*(El propietario aprobó|Pieza aprobada:)/.test(String(o.texto || '')))) return 'Aprobaste una pieza y Alción siguió sola con lo que toca. No hace falta que respondas.';
+  return 'Este chat lo abrió el sistema solo. No hace falta que respondas, salvo que quieras cambiar algo.';
+}
 function resumenAutomatica(o) {
   const t = String(o.texto || ''), m = t.match(/«([^»]{1,90})»/);
   if (/^\s*Pieza aprobada/.test(t) || /^\s*El propietario aprobó/.test(t)) return 'aprobaste' + (m ? ' «' + m[1] + '»' : '') + ' y Alción sigue con lo que toca';
