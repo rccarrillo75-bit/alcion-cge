@@ -481,6 +481,7 @@ async function abrir(usuario) {
   Guia.esperar(iniciarGuia());   // 2.1 (E5): antes de la primera guía, saber si ya conoce la app (sin bienvenida)
   mostrar(S.vista); estadoLaptop(); insignia(); revisarVersion(); revisarEsquema();
   Guia.saludo();   // 2.1 (E4): «¡Hola! Qué bueno verte…», una vez al día
+  Guia.novedadesVersion(VERSION_APP);   // 2.1.5: después de actualizar, la tarjeta con lo nuevo (una vez)
   if (localStorage.getItem(ACCESO_LISTO)) { localStorage.removeItem(ACCESO_LISTO); accesoListo(usuario); }   // 2.1 (E4): la primera entrada
   if (P.LocalNotifications && P.LocalNotifications.addListener && !S.oyeAvisos) {   // 2.0.21: tocar el aviso lleva al lugar exacto
     S.oyeAvisos = true;
@@ -1697,7 +1698,9 @@ async function pintarChat(primera) {
   const anteriores = (p.masPrevias ?? p.mas) ? `<button class="rap ver-antes" data-anteriores="${h(c.k)}">Ver mensajes anteriores</button>` : '';
   const atajos = puede('ordenar', c.negocio) && !total && !explicacion ? `<div class="acciones-chat"><button class="rap" data-rapido="que" data-hilo="${h(c.k)}" data-tit="${h(c.titulo)}">¿En qué va?</button><button class="rap" data-rapido="termina" data-hilo="${h(c.k)}" data-tit="${h(c.titulo)}">Termínalo</button></div>` : '';
   // 2.1.3 (Raúl, 15-dic: «tengo que tener un botón que me diga terminar este chat»): siempre a mano, con su motivo
-  const terminar = puede('ordenar', c.negocio) ? `<details class="cerrar-chat"><summary class="rap">Terminar este chat</summary><div class="rapidas" style="margin-top:6px">${[['hecho', '✔ Terminado'], ['no_funciono', 'No funcionó'], ['incompleto', 'Quedó incompleto'], ['no_se_puede', 'No se va a poder'], ['no_vigente', 'Ya no está vigente']].map(([m, x]) => `<button class="rap" data-cerrar-mot="${m}">${x}</button>`).join('')}</div></details>` : '';
+  // 2.1 (cd6428ea): en un chat automático que ya terminó no hay nada que terminar ni preguntar
+  const yaTermino = !!explicacion && chatYaTermino(os);
+  const terminar = puede('ordenar', c.negocio) && !yaTermino ? `<details class="cerrar-chat"><summary class="rap">Terminar este chat</summary><div class="rapidas" style="margin-top:6px">${[['hecho', '✔ Terminado'], ['no_funciono', 'No funcionó'], ['incompleto', 'Quedó incompleto'], ['no_se_puede', 'No se va a poder'], ['no_vigente', 'Ya no está vigente']].map(([m, x]) => `<button class="rap" data-cerrar-mot="${m}">${x}</button>`).join('')}</div></details>` : '';
   pintarSin(zona, anteriores + items.map(x => x[1]).join('') + pregunta + atajos + terminar);
   zona.querySelectorAll('[data-cerrar-mot]').forEach(b => b.onclick = async () => {
     const MOT = { hecho: 'Terminado', no_funciono: 'No funcionó', incompleto: 'Quedó incompleto', no_se_puede: 'No se va a poder hacer', no_vigente: 'Ya no está vigente' };
@@ -2352,7 +2355,7 @@ function vAjustes() {
   $('#a-sonido').onclick = e => { Sonidos.poner(!Sonidos.activo()); e.target.textContent = 'Sonidos: ' + (Sonidos.activo() ? 'sí' : 'no'); };
   $('#a-avisos').onclick = () => avisar('CGE', `Así te llegarán los avisos de Alción (${new Date().toLocaleTimeString()}).`);
   $('#g-ver').onclick = () => Guia.todas(mostrar);
-  $('#g-nov').onclick = () => Guia.novedades(GUIA_VERSION, mostrar);
+  $('#g-nov').onclick = () => Guia.novedadesVersion(VERSION_APP, true);
   $('#m-mic').onclick = () => dictar($('#m-texto'), $('#m-mic'));
   S.mFotos = [];
   const pintarFotos = () => { $('#m-fotos').innerHTML = S.mFotos.map((f, i) => `<span class="m-foto"><img src="${URL.createObjectURL(f)}" alt=""><button data-q="${i}" aria-label="Quitar">✕</button></span>`).join('');
@@ -2554,7 +2557,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.1.4';
+const VERSION_APP = '2.1.5';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
@@ -2788,10 +2791,14 @@ function agruparAviso(titulo, cuerpo, ahora = Date.now()) {
   return n < 2 ? { id, n, titulo, cuerpo } : { id, n, titulo: `${cliente}: ${n} novedades`, cuerpo: `${titulo}: ${cuerpo}` };
 }
 // 2.1.2: texto que el sistema crea solo (aprobaciones, reaperturas): se muestra como nota automática, sin burbuja tuya.
-const AUTO_RE = /^\s*(El propietario aprobó|Pieza aprobada:|↑ Reabierta por el revisor)|\(Nace de «/;
+const AUTO_RE = /^\s*(El propietario aprobó|Pieza aprobada:|↑ Reabierta por el revisor|↻ Alción sigue sola)|\(Nace de «/;
 function esAutomatica(o) { return o.origen === 'revisor' || AUTO_RE.test(String(o.texto || '')); }
 // 2.1 (2324f0b4: «No entiendo qué es este chat»): un hilo que el sistema abrió solo dice en una frase qué es y que no hay
 // que responder. Solo si TODO el hilo es automático: en cuanto el propietario escribe algo, ya es una conversación.
+function chatYaTermino(ordenes) {   // 2.1 (cd6428ea): todas sus órdenes ya están en un estado final
+  const l = (ordenes || []).filter(Boolean);
+  return l.length > 0 && l.every(o => ['lista', 'cancelada', 'error'].includes(o.estado));
+}
 function explicacionAutomatica(ordenes) {
   const l = unirPartesUI((ordenes || []).filter(Boolean));
   if (!l.length || !l.every(esAutomatica)) return '';

@@ -11,6 +11,28 @@
 // REGLA DEL CONSTRUCTOR: cada versión que cambia algo visible de una sección sube GUIA_VERSION, pone esa versión en
 // la «version» de ESA sección y ajusta sus pasos (cortos: 1 o 2). Las secciones que no cambiaron no vuelven a salir.
 const GUIA_VERSION = '2.1.0';
+// 2.1.5 (Raúl, 16-dic: «cada vez que haya una actualización, que salga la tarjeta de las novedades, desde hace varias
+// versiones que no sale»): las guías de sección salen solo si alguien sube su «version» a mano, y desde la 2.1.0 nadie
+// lo hizo. Ahora cada versión trae aquí sus novedades en frases cortas y, después de actualizar, sale UNA tarjeta con
+// ellas (una vez por versión, en la computadora y en el teléfono). REGLA DEL CONSTRUCTOR: cada versión nueva agrega su
+// entrada; la prueba test_etapa_215_novedades falla si falta la de la versión que se publica, y así no se publica.
+const NOVEDADES = {
+  '2.1.5': [
+    'Cuando Alción deja algo largo en marcha (una transcripción, un render), vuelve sola al chat cada 10 minutos hasta terminarlo. Ya no lo pasa a «listo» sin hacerlo.',
+    'Cada cliente trabaja en su hora: la toma sola de su subcuenta de GoHighLevel y puedes cambiarla en Ajustes › Clientes. Alción ya no habla en hora de Madrid.',
+    '«Buscar actualización» dice qué versión tienes.',
+    'Esta tarjeta: después de cada actualización te cuento lo nuevo.',
+  ],
+  '2.1.4': [
+    'Cada cliente tiene su día de análisis, de lunes a viernes, y ese mismo día se decide su contenido.',
+    'Si la computadora estaba apagada ese día, el análisis se hace apenas se pueda.',
+  ],
+  '2.1.3': [
+    'Órdenes por cliente: arriba el cliente elegido y abajo «Otros clientes».',
+    'El nombre de un chat ya no cambia, y el botón «Terminar este chat» lo cierra con su motivo.',
+    'Para validar: Sí, Sí con cambios o No.',
+  ],
+};
 const GUIA = {
   // la primera vez en la vida: una sola tarjeta, antes de la guía de la primera sección a la que llegues
   bienvenida: [
@@ -277,7 +299,26 @@ const Guia = (() => {
     });
     return true;
   }
-  const api = { correr, cmp, pasosDe, lugarTarjeta, LADO, seccion, esperar, todas, novedades, deVersion, voz, vozActiva, ponerVoz,
+  // 2.1.5: la tarjeta de novedades, una vez por versión. Si se saltó versiones, junta hasta 3 (de la más nueva a la más
+  // vieja). En una instalación nueva no sale: ahí va la bienvenida. «forzar» la muestra desde Ajustes › Guías.
+  async function novedadesVersion(version, forzar) {
+    await arranque;
+    const v = String(version || '');
+    if (!NOVEDADES[v]) return forzar ? novedades(GUIA_VERSION) : false;
+    const vista = guardado('guia-novedades');
+    if (!forzar && vista && cmp(vista, v) >= 0) return false;
+    if (!forzar && guardado('guia-bienvenida') !== '1') { guardado('guia-novedades', v); return false; }
+    for (let i = 0; i < 150 && (enCurso || reservada); i++) await dormir(200);
+    if (enCurso) return false;
+    guardado('guia-novedades', v);
+    const desde = forzar ? null : vista;
+    const versiones = Object.keys(NOVEDADES).filter(x => cmp(x, v) <= 0 && (desde ? cmp(x, desde) > 0 : x === v))
+      .sort(cmp).reverse().slice(0, 3);
+    await correr(versiones.map(x => ({ titulo: 'Novedades de la ' + x, texto: NOVEDADES[x].map(l => '• ' + l).join('<br>') })),
+      null, 'Lo nuevo');
+    return true;
+  }
+  const api = { correr, cmp, pasosDe, lugarTarjeta, LADO, seccion, esperar, todas, novedades, novedadesVersion, deVersion, voz, vozActiva, ponerVoz,
     crecimientoActualizado, saludo, ocupada: () => enCurso || reservada, conoce: () => false };
   return api;
 })();
