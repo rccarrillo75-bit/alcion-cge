@@ -17,6 +17,7 @@ const GUIA_VERSION = '2.1.0';
 // ellas (una vez por versión, en la computadora y en el teléfono). REGLA DEL CONSTRUCTOR: cada versión nueva agrega su
 // entrada; la prueba test_etapa_215_novedades falla si falta la de la versión que se publica, y así no se publica.
 const NOVEDADES = {
+  '2.1.6': ['La app gasta mucho menos datos de la nube: pide todo comprimido, recuerda unos segundos lo que ya trajo y no pide nada con la ventana escondida.', 'El chat siempre responde: guiones, investigaciones y GoHighLevel van al momento. Solo videos, imágenes y artifacts esperan turno, y Alción te dice en el chat cuándo siguen.'],
   '2.1.5': [
     'Cuando Alción deja algo largo en marcha (una transcripción, un render), vuelve sola al chat cada 10 minutos hasta terminarlo. Ya no lo pasa a «listo» sin hacerlo.',
     'Cada cliente trabaja en su hora: la toma sola de su subcuenta de GoHighLevel y puedes cambiarla en Ajustes › Clientes. Alción ya no habla en hora de Madrid.',
