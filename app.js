@@ -2557,7 +2557,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.1.6';
+const VERSION_APP = '2.1.7';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
@@ -2791,7 +2791,7 @@ function agruparAviso(titulo, cuerpo, ahora = Date.now()) {
   return n < 2 ? { id, n, titulo, cuerpo } : { id, n, titulo: `${cliente}: ${n} novedades`, cuerpo: `${titulo}: ${cuerpo}` };
 }
 // 2.1.2: texto que el sistema crea solo (aprobaciones, reaperturas): se muestra como nota automática, sin burbuja tuya.
-const AUTO_RE = /^\s*(El propietario aprobó|Pieza aprobada:|↑ Reabierta por el revisor|↻ Alción sigue sola|⏳ Alción responde mientras espera)|\(Nace de «/;
+const AUTO_RE = /^\s*(El propietario aprobó|Pieza aprobada:|↑ Reabierta por el revisor|↻ Alción sigue sola|⏳ Alción responde mientras espera|Propuesta de programación de la pieza|Avance de la pieza)|\(Nace de «/;
 // 2.1.7 (68d5a831): el «Cambiar» de una tarjeta ya se ve en el chat con lo que escribiste; la orden «Corrige «…» según lo que
 // pidió el propietario…» que la laptop crea para Alción repetía tu mensaje entero, con el correo de la laptop como autor.
 const CORRECCION_RE = /^\s*Corrige «[^\n]{0,400}?» según lo que pidió el propietario/;   // el título puede traer «» propios
@@ -2813,6 +2813,10 @@ function explicacionAutomatica(ordenes) {
 }
 function resumenAutomatica(o) {
   const t = String(o.texto || ''), m = t.match(/«([^»]{1,90})»/);
+  // 2.1.7 (c0971989): la instrucción larga que la laptop le escribe a Alción (con rutas de archivos) no se copia al chat
+  const pieza = t.match(/^\s*(Propuesta de programación|Avance) de la pieza «([^\n]{0,200}?)»: aprobado (\d)\/3/);
+  if (pieza) return pieza[1] === 'Avance' ? `«${pieza[2].slice(0, 70)}»: ${pieza[3]} de 3 partes aprobadas, Alción sigue con la que falta`
+    : `«${pieza[2].slice(0, 70)}» aprobada (3 de 3): Alción propone el día de publicación`;
   if (esCorreccion(o)) { const c = t.match(/^\s*Corrige «([^\n]{0,400}?)» según/); return 'tu cambio' + (c ? ' en «' + c[1].slice(0, 90) + '»' : '') + ' ya está con Alción'; }
   if (/^\s*Pieza aprobada/.test(t) || /^\s*El propietario aprobó/.test(t)) return 'aprobaste' + (m ? ' «' + m[1] + '»' : '') + ' y Alción sigue con lo que toca';
   return t.replace(/\s+/g, ' ').slice(0, 90);
