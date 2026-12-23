@@ -2,7 +2,7 @@
 // Aquí NO hay claves: solo la clave publicable (pública por diseño) y la sesión del propietario. La seguridad está en
 // las reglas por filas del proyecto: solo las dos cuentas de la lista pueden leer o escribir.
 'use strict';
-const CFG = { url: 'https://bpfguyblnughopmrfyqn.supabase.co', clave: 'sb_publishable_mhAAtqKjpYlHtBlwETIzUw_YCixU7r5' };
+const CFG = { url: 'https://muxzwxtrvlsokndzhsrd.supabase.co', clave: 'sb_publishable_5Az97KHtk8f-LelGdB2aog_qeB739pq' };
 // 2.0.49 (10-dic, «se quedó pegado en el fondo»): un pedido a la nube que no contesta se corta a los 20 s. Antes, con
 // una red que se traga los paquetes, la sesión esperaba para siempre y la app quedaba solo con el fondo.
 const ESPERA_NUBE = 20000;
@@ -438,6 +438,7 @@ function puede(permiso, negocio) {
 function errorNube(error) {
   const m = String((error && (error.message || error.msg || error.error_description)) || error || ''), c = String((error && error.code) || '');
   if (c === 'PGRST202' || /could not find the function/i.test(m)) return 'Falta actualizar la nube a la 2.0.40: avísale al administrador.';
+  if (/exceed_\w*quota|service for this project is restricted/i.test(m)) return 'La nube está bloqueada: se acabaron los datos gratis del mes. Vuelve sola cuando se renueve el mes. Lo tuyo está guardado.';
   if (/failed to fetch|networkerror|network request failed|load failed|fetch failed|timed? ?out/i.test(m)) return 'No hay conexión con la nube: revisa internet y vuelve a intentarlo.';
   if (/invalid login credentials/i.test(m)) return 'El correo o la contraseña no coinciden: revísalos o toca «¿Olvidaste tu contraseña?».';
   if (/jwt|refresh.token|session.(expired|missing|not found)|not authenticated/i.test(m)) return 'Tu sesión venció: toca Ajustes ⚙ › Salir y vuelve a entrar con tu correo y tu contraseña.';
@@ -1199,7 +1200,7 @@ function tarjetaOrden(o) {
 async function tarjetaPropuesta(p) {
   let img = '';
   if (p.imagen) {
-    try { const { data } = await sb.storage.from('vistas').createSignedUrl(p.imagen, 3600); if (data && data.signedUrl) img = `<img class="media" src="${h(data.signedUrl)}" alt="Miniatura de ${h(p.titulo)}" style="margin-top:8px">`; } catch (e) { }
+    try { const url = await Consumo.enlace(sb, p.imagen); if (url) img = `<img class="media" src="${h(url)}" alt="Miniatura de ${h(p.titulo)}" style="margin-top:8px">`; } catch (e) { }
   }
   return `<div class="card" data-dest="p${h(p.id)}"><div class="tit">${h(p.titulo)}</div>${img}
     <div class="muted peq">${h([p.formato, p.red, p.fecha_sugerida].filter(Boolean).join(' · '))}</div>
@@ -1237,9 +1238,8 @@ function tarjetaPermiso(a, enTema = false) {
     ${explica ? `<details style="margin-top:8px"><summary>Ver qué va a hacer y por qué</summary><div style="margin-top:6px;white-space:pre-wrap;font-size:16px;line-height:1.5">${h(explica)}</div></details>` : ''}
     ${cmd ? `<details class="peq" style="margin-top:6px"><summary class="muted">Ver lo que se va a ejecutar (técnico)</summary><div style="white-space:pre-wrap;word-break:break-all;margin-top:6px">${h(cmd).slice(0, 1200)}</div></details>` : ''}
     ${a.orden && !enTema ? `<button class="ghost" data-responder-permiso='${h(JSON.stringify({orden:a.orden,negocio:a.negocio,titulo:tema||a.que_hace||''}))}'>↩ Responder en el chat</button>` : ''}
-    ${enTema && a.estado === 'esperando' ? '<p class="peq muted" style="margin-top:6px">O escribe «sí» o «no» con ↩ Responder, aquí abajo.</p>' : ''}
-    ${a.estado === 'esperando' ? `<div class="fila" data-decision style="margin-top:10px"><button class="btn" data-permiso="${h(a.id)}" data-si="1">Sí, adelante</button><button class="ghost" data-permiso="${h(a.id)}">No</button><button class="ghost" data-nota="abrir">No, con una nota</button></div>
-    <div data-form-nota ${notasPermisos.has(a.id) ? '' : 'hidden'}><textarea class="caja-crece" rows="2" maxlength="1000" aria-label="Tu nota para Alción" placeholder="Esta acción no se hace. Escribe qué quieres en su lugar…"></textarea><div class="fila">${microfonoRespuesta()}<button class="btn" data-permiso="${h(a.id)}" data-nota="enviar">Enviar nota</button></div></div>` : '<p class="muted" role="status">Esta solicitud ya tiene una decisión.</p>'}</div>`;
+    ${enTema && a.estado === 'esperando' ? '<p class="peq muted" style="margin-top:6px">Escribe «sí», «no» o «no, …» aquí abajo.</p>' : ''}
+    ${a.estado === 'esperando' ? (a.orden ? '' : '<p class="peq muted">Respóndela en Órdenes, en el chat de su tema.</p>') : '<p class="muted" role="status">Esta solicitud ya tiene una decisión.</p>'}</div>`;
 }
 
 // 2.0.40 (punto 14 · buzón 1da2589b: «el visor da error, titila, se detiene y se cierra»). Con la app abierta más de
@@ -1261,21 +1261,24 @@ async function abrirVideo(ev, a) {
   const w = P.Browser ? null : window.open('', '_blank');
   if (w) { try { w.opener = null; } catch (e) { } }
   let url = '';
-  try { const { data } = await sb.storage.from('vistas').createSignedUrl(a.dataset.abrir, 3600); url = (data && data.signedUrl) || ''; } catch (e) { }
+  try { url = await Consumo.enlace(sb, a.dataset.abrir); } catch (e) { }
   if (!url) { if (w) w.close(); toast('No pude abrir el video: revisa la conexión y vuelve a tocar «Abrir el video aparte».'); return ''; }
   if (P.Browser) await P.Browser.open({ url });
   else if (w) w.location.href = url;
   else window.location.href = url;          // si igual la bloqueó, se abre en esta misma pestaña
   return url;
 }
+// 2.1.8: cuenta lo que pesa el video la primera vez que se mira (después sale de la memoria del teléfono)
+function contarVideo(v) { const aviso = Consumo.video(v.dataset.ruta, v.dataset.tamano); if (aviso) toast(aviso); }
 async function videoFallo(v) {
   if (!v || v.isConnected === false) return '';
   const ruta = (v.dataset && v.dataset.ruta) || '';
   if (ruta && !v.dataset.reintento) {
     v.dataset.reintento = '1';
     try {
-      const { data } = await sb.storage.from('vistas').createSignedUrl(ruta, 3600);
-      if (data && data.signedUrl) { v.src = data.signedUrl; v.load(); return 'reintento'; }
+      Consumo.olvidar(ruta);                    // 2.1.8: el enlace recordado pudo vencer; se pide uno nuevo
+      const url = await Consumo.enlace(sb, ruta);
+      if (url) { v.src = url; v.load(); return 'reintento'; }
     } catch (e) { }
   }
   if (ruta) videosFallidos.add(ruta);
@@ -1287,9 +1290,10 @@ async function videoFallo(v) {
 
 async function vistaArchivos(archivos) {
   const subidos = (archivos || []).filter(a => a.subido);
-  const urls = await Promise.all(subidos.map(async a => {
-    const { data } = await sb.storage.from('vistas').createSignedUrl(a.ruta, 3600); return { ...a, url: data && data.signedUrl };
-  }));
+  // 2.1.8: el enlace se recuerda (el teléfono no vuelve a bajar lo que ya tiene) y los videos en Cloudflare van directo
+  const directos = subidos.map(a => Consumo.recordar(a));
+  const firmados = await Consumo.enlaces(sb, subidos.filter((a, i) => !directos[i]).map(a => a.ruta));
+  const urls = subidos.map((a, i) => ({ ...a, directo: !!directos[i], url: directos[i] || firmados[a.ruta] }));
   const imgs = urls.filter(a => (a.tipo || '').startsWith('image/'));
   let html = '';
   // 2.0.55 (Raúl, 11-dic): un carrusel es UNA pieza; cada lámina lleva su número para decir «la 3 no me gusta».
@@ -1297,9 +1301,10 @@ async function vistaArchivos(archivos) {
   else if (imgs.length) html += `<img class="media" src="${h(imgs[0].url)}" alt="${h(imgs[0].nombre)}">`;
   for (const a of urls) {
     const t = a.tipo || '';
-    if (t.startsWith('video/')) html += (videosFallidos.has(a.ruta) ? `<p class="peq warn">${h(AVISO_VIDEO)} <button class="ghost" data-video="${h(a.ruta)}" onclick="reintentarVideo(this.dataset.video)">Volver a intentar</button></p>`
-      : `<video class="media" src="${h(a.url)}" data-ruta="${h(a.ruta)}" controls playsinline preload="none" poster="" onerror="videoFallo(this)"></video>`)
-      + `<div class="peq"><a href="${h(a.url)}" data-abrir="${h(a.ruta)}" onclick="abrirVideo(event, this)" target="_blank" rel="noopener" style="color:var(--acc)">▶ Abrir el video aparte</a></div>`;
+    if (t.startsWith('video/') && !a.directo && Consumo.frenado()) html += `<p class="peq warn">🎬 ${h(a.nombre)}: este teléfono ya usó casi todos sus datos del mes en la nube. Mira este video en la computadora.</p>`;
+    else if (t.startsWith('video/')) html += (videosFallidos.has(a.ruta) ? `<p class="peq warn">${h(AVISO_VIDEO)} <button class="ghost" data-video="${h(a.ruta)}" onclick="reintentarVideo(this.dataset.video)">Volver a intentar</button></p>`
+      : `<video class="media" src="${h(a.url)}" data-ruta="${h(a.ruta)}" data-tamano="${+a.tamano || 0}" onplay="contarVideo(this)" controls playsinline preload="none" poster="${h(a.miniatura_r2 || '')}" onerror="videoFallo(this)"></video>`)
+      + `<div class="peq"><a href="${h(a.url)}" data-abrir="${h(a.ruta)}" onclick="abrirVideo(event, this)" target="_blank" rel="noopener" style="color:var(--acc)">▶ Abrir el video aparte</a>${a.drive ? ` · <a class="ver-drive" href="${h(a.drive)}" target="_blank" rel="noopener">Abrir en Drive ↗</a>` : ''}</div>`;
     else if (t.startsWith('audio/')) html += `<audio src="${h(a.url)}" controls style="width:100%"></audio>`;
     // 2.1.3 (Raúl, 15-dic: «el guion se ve en letras chiquitísimas»): un guion o copy (.md / .txt) se lee aquí mismo,
     // con letra normal y líneas que bajan según la pantalla, no como archivo crudo.
@@ -1311,7 +1316,8 @@ async function vistaArchivos(archivos) {
     else if (!t.startsWith('image/')) html += `<div class="peq"><a href="${h(a.url)}" target="_blank" style="color:var(--acc)">Abrir ${h(a.nombre)}</a></div>`;
   }
   const faltan = (archivos || []).filter(a => !a.subido);
-  if (faltan.length) html += `<div class="muted peq">${faltan.map(a => `${h(a.nombre)} (${h(a.motivo)}, está en la laptop)`).join(' · ')}</div>`;
+  // 2.1.8: sin vista en Cloudflare (pausa, sin servidor o muy pesado), la pieza se abre en Drive
+  if (faltan.length) html += faltan.map(a => `<div class="peq">🎬 ${h(a.nombre)} · ${a.drive ? `<a class="ver-drive" href="${h(a.drive)}" target="_blank" rel="noopener">Abrir en Drive ↗</a>` : `<span class="muted">${h(a.motivo || 'está en la laptop')}</span>`}</div>`).join('');
   return html;
 }
 
@@ -1319,9 +1325,8 @@ async function tarjetaResultado(r) {
   return `<div class="card" data-dest="r${h(r.id)}"><div class="tit">${h(r.titulo)}</div><div class="muted peq">${h(nombreNegocio(r.negocio))} · ${h(r.tipo)} · ${hace(r.creado)}</div>
     ${r.detalle ? `<div style="margin-top:8px;white-space:pre-wrap;font-size:16px;line-height:1.55;max-height:60vh;overflow:auto">${mdLigero(r.detalle)}</div>` : ''}
     ${await vistaArchivos(r.archivos)}
-    ${puede('aprobar', r.negocio)
-      ? `<div class="fila" style="margin-top:8px"><button class="ghost" data-res="${r.id}" data-d="no">No</button><button class="ghost" data-res="${r.id}" data-d="cambiar">Cambiar</button><button class="btn" data-res="${r.id}" data-d="me_gusta">Me gusta</button></div>`
-      : `<div class="peq muted" style="margin-top:8px">La aprobación es del administrador: ya le llegó a su Bandeja.</div>${puede('ordenar', r.negocio) ? `<div class="fila" style="margin-top:6px"><button class="ghost" data-res="${r.id}" data-d="cambiar">Pedir un cambio</button></div>` : ''}`}</div>`;
+    ${r.estado === 'por_aprobar' && r.orden_id ? `<button class="rap" data-responder-permiso='${h(JSON.stringify({ orden: r.orden_id, negocio: r.negocio, titulo: r.titulo || '' }))}'>↩ Responder en el chat</button>`
+      : r.estado === 'por_aprobar' ? '<div class="peq muted" style="margin-top:8px">Respóndela en Órdenes, en el chat de su tema.</div>' : ''}</div>`;
 }
 
 function permisoTerminado(id) {
@@ -1619,10 +1624,11 @@ async function pintarOrdenes() {
 const piezasChat = new Map();
 function preguntaValidacion(r, n, total) {
   const cab = `${total > 1 ? `<span class="pq-n">${n} de ${total}</span>` : ''}`;
+  // 2.1.8 (Raúl, 22-dic: «nada de tarjetas ni botones… que yo le diga sí, no, y sea conversación fluida»)
   const botones = puede('aprobar', r.negocio)
-    ? `<div class="rapidas"><button class="rap si" data-rv="${h(r.id)}" data-d="me_gusta">Sí</button><button class="rap" data-rv="${h(r.id)}" data-d="cambiar">Sí, con cambios</button><button class="rap no" data-rv="${h(r.id)}" data-d="no">No</button></div>`
-    : `<p class="peq muted">La aprobación es del administrador: ya le llegó.</p>${puede('ordenar', r.negocio) ? `<div class="rapidas"><button class="rap" data-rv="${h(r.id)}" data-d="cambiar">Pedir un cambio</button></div>` : ''}`;
-  return `<div class="burbuja-al pregunta" data-aqui data-dest="r${h(r.id)}">${cab}<div class="pq-t">¿Te gusta <b>${h(r.titulo || 'esta pieza')}</b>?</div>
+    ? `<p class="pq-ayuda">Respóndeme aquí abajo con tus palabras: «sí», «no» o qué le cambiarías.${total > 1 ? ' Puedes responder todas juntas: «sí, no, sí».' : ''}</p>`
+    : `<p class="peq muted">La aprobación es del administrador: ya le llegó. Si quieres un cambio, escríbelo aquí abajo.</p>`;
+  return `<div class="burbuja-al pregunta aprob" data-aqui data-dest="r${h(r.id)}">${cab}<div class="pq-t">¿Te gusta <b>${h(r.titulo || 'esta pieza')}</b>?</div>
     ${r.detalle ? `<div class="respuesta pq-detalle">${mdLigero(r.detalle)}</div>` : ''}<div class="pq-pieza" data-pieza="${h(r.id)}"></div>${botones}</div>`;
 }
 function preguntaPermiso(a, n, total, suelta = false) {
@@ -1630,11 +1636,10 @@ function preguntaPermiso(a, n, total, suelta = false) {
   const { tema, dice, explica, cmd } = partesPermiso(a.detalle), que = (a.categoria || '') + ' ' + (a.que_hace || ''), publicar = /publica|programa/i.test(que);
   // plata, envíos y anuncios conservan el «¿seguro?» del teléfono; lo demás se responde con un toque
   const delicado = /gast|dinero|pago|presupuesto|envi|correo|campa|anunci/i.test(que);
-  return `<div class="burbuja-al pregunta permiso" data-aqui data-dest="a${h(a.id)}"${delicado ? '' : ' data-sin-confirmar'}>${suelta ? `<span class="pq-n">Alción te pregunta · ${h(nombreNegocio(a.negocio))}${total > 1 ? ` · ${n} de ${total}` : ''}</span>${tema ? `<div class="peq muted">Tema: «${h(tema)}»</div>` : ''}` : total > 1 ? `<span class="pq-n">${n} de ${total}</span>` : ''}
+  return `<div class="burbuja-al pregunta permiso aprob" data-aqui data-dest="a${h(a.id)}"${delicado ? '' : ' data-sin-confirmar'}>${suelta ? `<span class="pq-n">Alción te pregunta · ${h(nombreNegocio(a.negocio))}${total > 1 ? ` · ${n} de ${total}` : ''}</span>${tema ? `<div class="peq muted">Tema: «${h(tema)}»</div>` : ''}` : total > 1 ? `<span class="pq-n">${n} de ${total}</span>` : ''}
     <div class="pq-t">${dice ? mdLigero(dice) : `¿Le doy? <b>${h(a.que_hace || a.titulo || '')}</b>`}</div>${dice && a.que_hace ? `<div class="peq muted">${h(a.que_hace)}</div>` : ''}
     ${explica || cmd ? `<details class="pq-mas"><summary>Qué va a hacer</summary>${explica ? `<div class="peq" style="white-space:pre-wrap">${h(explica)}</div>` : ''}${cmd ? `<details class="peq"><summary class="muted">Ver lo que se va a ejecutar (técnico)</summary><div style="white-space:pre-wrap;word-break:break-all">${h(cmd).slice(0, 1200)}</div></details>` : ''}</details>` : ''}
-    <div class="rapidas" data-decision><button class="rap si" data-permiso="${h(a.id)}" data-si="1">${publicar ? 'Sí, ese día' : 'Sí, adelante'}</button><button class="rap" data-nota="abrir">${publicar ? 'Otro día' : 'No, con una nota'}</button><button class="rap no" data-permiso="${h(a.id)}">No</button></div>
-    <div data-form-nota ${notasPermisos.has(a.id) ? '' : 'hidden'}><textarea class="caja-crece" rows="2" maxlength="1000" aria-label="Tu nota para Alción" placeholder="${publicar ? '¿Qué día y a qué hora la prefieres?' : 'Esto no se hace. Escribe qué quieres en su lugar…'}"></textarea><div class="rapidas">${microfonoRespuesta()}<button class="rap si" data-permiso="${h(a.id)}" data-nota="enviar">Enviar</button></div></div></div>`;
+    <p class="pq-ayuda">${suelta ? 'Ábrelo en su chat y respóndeme' : 'Respóndeme aquí abajo'}: «sí», «no» o «no, …» con lo que prefieras${publicar ? ' (por ejemplo «no, mejor el jueves a las 7»)' : ''}.</p>${suelta && a.orden ? `<button class="rap" data-responder-permiso='${h(JSON.stringify({ orden: a.orden, negocio: a.negocio, titulo: tema || a.que_hace || '' }))}'>↩ Responder en el chat</button>` : ''}</div>`;
 }
 const RESPUESTA_DADA = { me_gusta: 'Sí', cambiar: 'Sí, con cambios', no: 'No', aprobada: 'Sí, adelante', rechazada: 'No' };
 async function pintarChat(primera) {
@@ -1680,14 +1685,14 @@ async function pintarChat(primera) {
   }
   for (const r of res.filter(r => r.estado !== 'por_aprobar')) {
     piezasChat.set(r.id, r.archivos);
-    items.push([r.creado, `<div class="burbuja-al ya" data-dest="r${h(r.id)}">¿Te gusta <b>${h(r.titulo || 'esta pieza')}</b>?${(r.archivos || []).some(x => x.subido) ? `<details class="ver-pieza" data-pieza-ver="${h(r.id)}"><summary>Ver la pieza</summary><div></div></details>` : ''}</div>`]);
-    if (RESPUESTA_DADA[r.estado]) items.push([r.decidido || r.creado, `<div class="burbuja-yo">${h(RESPUESTA_DADA[r.estado])}${r.comentario ? ': ' + h(r.comentario) : ''}</div>`]);
+    items.push([r.creado, `<div class="burbuja-al ya aprob" data-dest="r${h(r.id)}">¿Te gusta <b>${h(r.titulo || 'esta pieza')}</b>?${(r.archivos || []).some(x => x.subido) ? `<details class="ver-pieza" data-pieza-ver="${h(r.id)}"><summary>Ver la pieza</summary><div></div></details>` : ''}</div>`]);
+    if (RESPUESTA_DADA[r.estado]) items.push([r.decidido || r.creado, `<div class="burbuja-yo aprob-resp">${h(RESPUESTA_DADA[r.estado])}${r.comentario ? ': ' + h(r.comentario) : ''}</div>`]);
   }
   for (const a of apr.filter(a => a.estado !== 'esperando')) {
     const { dice } = partesPermiso(a.detalle);
-    items.push([a.creada, `<div class="burbuja-al ya" data-dest="a${h(a.id)}">${dice ? h(vistaPrevia(dice)) : h(a.que_hace || a.titulo || '')}</div>`]);
+    items.push([a.creada, `<div class="burbuja-al ya aprob" data-dest="a${h(a.id)}">${dice ? h(vistaPrevia(dice)) : h(a.que_hace || a.titulo || '')}</div>`]);
     const dijo = a.estado === 'aprobada' && /publica|programa/i.test((a.categoria || '') + ' ' + (a.que_hace || '')) ? 'Sí, ese día' : RESPUESTA_DADA[a.estado];
-    if (dijo) items.push([a.respondida || a.creada, `<div class="burbuja-yo">${h(dijo)}${a.nota ? ': ' + h(a.nota) : ''}</div>`]);
+    if (dijo) items.push([a.respondida || a.creada, `<div class="burbuja-yo aprob-resp">${h(dijo)}${a.nota ? ': ' + h(a.nota) : ''}</div>`]);
   }
   items.sort((x, y) => String(x[0] || '').localeCompare(String(y[0] || '')));
   // lo que espera tu sí va al final, de una en una: al responder aparece la siguiente
@@ -2132,7 +2137,7 @@ async function plantillasTel(c) {
   const urls = {};
   try {
     const rutas = L.map(p => p.video).filter(Boolean);
-    if (rutas.length) { const { data } = await sb.storage.from('vistas').createSignedUrls(rutas, 3600); (data || []).forEach(d => { if (d && d.signedUrl) urls[d.path] = d.signedUrl; }); }
+    if (rutas.length && !Consumo.frenado()) Object.assign(urls, await Consumo.enlaces(sb, rutas));
   } catch (e) { }
   if (!c.isConnected || S.negocio !== neg || S.agregarQue !== 'plantillas') return;
   c.innerHTML = `<p class="peq" style="margin-top:0">Estilos de video para proponer. Mira el video y elige por estilo. Agregar uno suma una <b>opción adicional</b> de diseño: no cambia la identidad, las reglas ni el manual del cliente. «Qué va a copiar Alción» trae el detalle.</p>
@@ -2385,7 +2390,7 @@ function vAjustes() {
   listaMejoras();
   if ($('#a-usuarios')) $('#a-usuarios').onclick = () => mostrar('usuarios');
   if ($('#a-presupuesto')) pintarPresupuesto();
-  $('#a-salir').onclick = async () => { await olvidarPush(); await sb.auth.signOut(); location.reload(); };
+  $('#a-salir').onclick = async () => { await olvidarPush(); Consumo.olvidarTodo(); await sb.auth.signOut(); location.reload(); };
 }
 
 // ---------- 2.0.14: embudo, escalera de niveles, barra de crecimiento y criterios (nada se inventa: «sin dato») ----------
@@ -2557,7 +2562,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.1.7';
+const VERSION_APP = '2.1.8';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
