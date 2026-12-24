@@ -2062,20 +2062,32 @@ async function vCapturar() {
       <input type="file" id="m-in-cam" accept="image/*,video/*" capture="environment" hidden>
       <input type="file" id="m-in" accept="image/*,video/*,audio/*,application/pdf" multiple hidden>
       <div id="m-subidas" class="sube-lista" aria-live="polite"></div>
+      <button class="btn" id="m-enviar" style="margin-top:8px;width:100%" hidden>Enviar</button>
       <p class="muted peq">Llega a la carpeta del cliente en la computadora (MATERIAL-DESDE-TELEFONO) y entra al plan. Hasta 48 MB por archivo.</p>`;
     $('#m-foto').onclick = () => $('#m-in-cam').click();
     $('#m-archivo').onclick = () => $('#m-in').click();
     // 2.1 (E4): cada archivo con su miniatura y su barra de avance; van uno detrás de otro al cliente elegido al tocar.
-    const subirTodos = async files => {
-      const campo = $('#m-nota'), nota = campo.value, limpiar = alEnviarCampos(campo), neg = S.negocio, caja = $('#m-subidas');
-      const lista = files.map(f => { const fila = agFila(f, f.name); caja.append(fila.el); return [f, fila]; });
+    // 2.1.11 (Raúl y Roxana, 23-dic: «la imagen se carga, pero el texto nunca sale como enviado»): la foto se subía apenas
+    // se elegía, con la nota vacía; lo que se escribía después no se mandaba nunca. Ahora la foto queda lista, se escribe
+    // la nota (antes o después) y todo sale junto con «Enviar».
+    let pendientes = [];
+    const subirTodos = async () => {
+      const campo = $('#m-nota'), nota = campo.value, limpiar = alEnviarCampos(campo), neg = S.negocio;
+      const lista = pendientes; pendientes = []; $('#m-enviar').hidden = true;
       let total = 0;
       for (const [f, fila] of lista) if (await subirMaterial(f, f.name, nota, neg, fila)) total++;
       if (total && total === lista.length) limpiar();
       if (total) toast(total === 1 ? `Listo: entra al plan de ${nombreNegocio(neg)}.` : `Listo: ${total} archivos entran al plan de ${nombreNegocio(neg)}.`);
       listaCapturas();
     };
-    const tomar = e => { const fs = [...(e.target.files || [])]; e.target.value = ''; if (fs.length) subirTodos(fs); };
+    const tomar = e => {
+      const fs = [...(e.target.files || [])]; e.target.value = '';
+      if (!fs.length) return;
+      fs.forEach(f => { const fila = agFila(f, f.name); fila.el.querySelector('.sube-est').textContent = 'Lista: escribe la nota y toca Enviar'; $('#m-subidas').append(fila.el); pendientes.push([f, fila]); });
+      $('#m-enviar').hidden = false; $('#m-enviar').textContent = pendientes.length > 1 ? `Enviar ${pendientes.length} archivos` : 'Enviar';
+      $('#m-nota').focus();
+    };
+    $('#m-enviar').onclick = () => { if (pendientes.length) subirTodos(); };
     $('#m-in-cam').onchange = tomar;
     $('#m-in').onchange = tomar;
     $('#m-voz').onclick = () => notaDeVoz($('#m-voz'), async blob => {
@@ -2562,7 +2574,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.1.10';
+const VERSION_APP = '2.1.11';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
