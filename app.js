@@ -1584,7 +1584,7 @@ async function pintarOrdenes() {
   for (const o of filas.filter(o=>!esResolutor(o))) { const k=o.hilo||o.id; if(!grupos.has(k))grupos.set(k,[]); grupos.get(k).push(o); }
   const etapaDe = os => Math.max(...os.map(o => Math.max(o.etapa || 0, o.estado === 'lista' ? 1 : 0)));
   const temas = [...grupos.entries()].map(([k, os]) => {
-    const raiz = os.find(o => o.id === k) || os[os.length - 1], ult = os[0], pide = pend.get(k) || 0;
+    const raiz = os.find(o => o.id === k) || os[os.length - 1], ult = turnoVivo(os), pide = pend.get(k) || 0;
     const titulo = raiz.titulo || os.find(o => o.titulo)?.titulo || tituloCorto(raiz.texto);
     const vivo = ['nueva', 'en_cola', 'en_curso'].includes(ult.estado);
     let av = null; try { av = resumirConversacion(k, os, Array.from({ length: pide }, () => ({ clase: 'permiso' }))); } catch (e) { }
@@ -1593,25 +1593,29 @@ async function pintarOrdenes() {
     const cuando = os.reduce((x, o) => [o.creada, o.terminada].filter(Boolean).reduce((a, b) => a > b ? a : b, x), '');
     const nace = Temas.nacio(k, os.reduce((x, o) => !x || o.creada < x ? o.creada : x, ''));
     return { k, negocio: raiz.negocio || ult.negocio, titulo, pide, vivo, linea, cuando, nace, nuevo: Temas.nuevo(k, os),
-             av: av && av.porcentaje != null ? av.porcentaje : etapaDe(os) * 33, listo: etapaDe(os) >= 3 && !vivo && !pide };
+             av: av && av.porcentaje != null ? av.porcentaje : etapaDe(os) * 33, listo: etapaDe(os) >= 3 && !vivo && !pide,
+             interno: temaInterno(k, os, pide), estado: estadoTema(ult, etapaDe(os), pide), pedido: vivo && !pide ? ultimoPedido(os) : '' };
   }).sort((a, b) => b.nace.localeCompare(a.nace));
   S.pendientesPorCliente = {};
   for (const t of temas) if (t.pide) S.pendientesPorCliente[t.negocio] = (S.pendientesPorCliente[t.negocio] || 0) + t.pide;
   // cada fila es un tema (data-k), con su barra de avance abajo (encargo 2.1: «barra de avance y lo terminado plegado»)
   const fila = t => `<button class="tema-fila${t.pide ? ' pide' : ''}${t.nuevo ? ' nuevo' : ''}" data-tema="${h(t.k)}" data-neg="${h(t.negocio)}" data-tit="${h(t.titulo)}" data-pide="${t.pide}" data-k="${h(t.k)}" data-dest="o${h(t.k)}" style="--c:${colorNeg(t.negocio)}">`
     + `<span class="tf-l1"><span class="tf-tit">${h(t.titulo)}</span><span class="tf-hora">${t.cuando ? h(hace(t.cuando)) : ''}</span></span>`
-    + `<span class="tf-l2"><b>${h(nombreNegocio(t.negocio))}</b><span class="tf-txt">· ${h(t.linea)}</span>${t.pide ? `<span class="tf-pide">${t.pide} te ${t.pide === 1 ? 'espera' : 'esperan'}</span>` : t.vivo ? '<span class="punto-vivo"></span>' : ''}</span>`
+    + `<span class="tf-l2"><b>${h(nombreNegocio(t.negocio))}</b><span class="tf-txt">· ${t.estado ? `<b>${h(t.estado)}</b> · ` : ''}${h(t.pedido)}${h(t.linea)}</span>${t.pide ? `<span class="tf-pide">${t.pide} te ${t.pide === 1 ? 'espera' : 'esperan'}</span>` : t.vivo ? '<span class="punto-vivo"></span>' : ''}</span>`
     + (t.listo ? '' : `<span class="tf-av" style="--p:${Math.max(0.04, Math.min(100, t.av) / 100)}"></span>`) + '</button>';
   // 2.1.3 (Raúl, 15-dic): arriba SOLO el cliente elegido (sus pendientes y, plegados, sus terminados); abajo «Otros
   // clientes», cada uno cerrado con lo que le espera. Tocar un tema de otro cliente lo abre y cambia el cliente.
-  const mios = temas.filter(t => t.negocio === S.negocio), limpias = Temas.limpias();
+  const mios = temas.filter(t => t.negocio === S.negocio && !t.interno), limpias = Temas.limpias();
+  const internos = temas.filter(t => t.negocio === S.negocio && t.interno);
   const abiertos = mios.filter(t => !t.listo), listos = mios.filter(t => t.listo && !limpias.has(t.k));
-  const otros = S.negocios.filter(n => n.id !== S.negocio).map(n => ({ n, ts: temas.filter(t => t.negocio === n.id && !t.listo) })).filter(x => x.ts.length);
+  const otros = S.negocios.filter(n => n.id !== S.negocio).map(n => ({ n, ts: temas.filter(t => t.negocio === n.id && !t.listo && !t.interno) })).filter(x => x.ts.length);
   const abiertosOtros = new Set([...lista.querySelectorAll('details.otro-cli[open]')].map(d => d.dataset.neg));
-  const terminadasAbierta = lista.querySelector('details.terminadas')?.open ? ' open' : '';
+  const terminadasAbierta = lista.querySelector('details.terminadas:not([data-internos])')?.open ? ' open' : '';
+  const internosAbiertos = lista.querySelector('details[data-internos]')?.open ? ' open' : '';
   pintarSin($('#o-lista'), `<div class="peq muted" style="margin:4px 2px 6px">Pendientes · <b style="color:${colorNeg(S.negocio)}">${h(nombreNegocio(S.negocio))}</b></div>`
     + (abiertos.length ? abiertos.map(fila).join('') : `<p class="vacio">${mios.length ? 'Nada pendiente en este cliente.' : (puede('ordenar') ? 'Todavía no hay órdenes de este cliente. Escríbele a Alción aquí abajo.' : 'Todavía no hay órdenes.')}</p>`)
     + (listos.length ? `<details class="terminadas"${terminadasAbierta}><summary>Terminados (${listos.length}) ›</summary><button class="ghost chico" id="o-limpiar" style="margin:6px 0">🧹 Limpiar terminados</button>${listos.map(fila).join('')}</details>` : '')
+    + (internos.length ? `<details class="terminadas" data-internos${internosAbiertos}><summary>Lo que hizo CGE solo (${internos.length}) ›</summary><p class="peq muted" style="margin:6px 2px">Revisiones y tareas internas. No son pedidos tuyos ni tienes que responder.</p>${internos.map(fila).join('')}</details>` : '')
     + (otros.length ? `<div class="peq muted" style="margin:18px 2px 6px">Otros clientes</div>` + otros.map(({ n, ts }) => {
         const esperan = ts.reduce((s, t) => s + t.pide, 0);
         return `<details class="card otro-cli" data-neg="${h(n.id)}"${abiertosOtros.has(n.id) ? ' open' : ''} style="padding:10px 12px"><summary style="display:flex;gap:8px;align-items:center"><b style="flex:1;color:${colorNeg(n.id)}">${h(n.nombre)}</b><span class="peq muted">${ts.length} pendiente${ts.length === 1 ? '' : 's'}</span>${esperan ? `<span class="tf-pide">${esperan} te ${esperan === 1 ? 'espera' : 'esperan'}</span>` : ''}</summary>`
@@ -2574,7 +2578,7 @@ function formularioUsuario(cuenta, editar) {
 const GUIA_INSTALACION = WEB + 'instalacion.html';   // 2.0.41: la guía paso a paso del administrador
 // 2.0.44 (Raúl: «creo que sigo en la 40»): la versión de esta app, a la vista en Ajustes. Se sube con las demás al armar
 // cada versión; test_etapa_2044_version_visible la compara con updater.VERSION.
-const VERSION_APP = '2.1.12';
+const VERSION_APP = '2.1.13';
 const ROLES_QUE_INSTALAN = ['fundador', 'admin', 'taller'];   // instalan la computadora, así que siguen la guía
 function textoInvitacion(cuenta, correo, codigo, rol) {
   const cabeza = `Te invito a Alción (Cognisium Growth Engine) en ${cuenta.nombre || 'mi agencia'}, como ${(NOMBRE_ROL[rol] || rol).toLowerCase()}.\n\n`;
@@ -2816,6 +2820,33 @@ function esCorreccion(o) { return CORRECCION_RE.test(String((o && o.texto) || ''
 function esAutomatica(o) { return o.origen === 'revisor' || AUTO_RE.test(String(o.texto || '')) || esCorreccion(o); }
 // 2.1 (2324f0b4: «No entiendo qué es este chat»): un hilo que el sistema abrió solo dice en una frase qué es y que no hay
 // que responder. Solo si TODO el hilo es automático: en cuanto el propietario escribe algo, ya es una conversación.
+// 2.1.13 (Raúl, 24-dic: «hay 4 órdenes cerradas y una activa, y no sé qué significa lo demás»): lo que CGE hace solo no es una
+// orden tuya. Un chat es interno si lo abrió el sistema y en él nunca escribió una persona.
+const INTERNO_RE = /^(Revisor del día|Revisor: casos dudosos|Revisión nocturna de publicaciones|Guardar la línea editorial aprobada|Limpieza$|Motor de Alción$)/;
+// el turno que manda es el que está andando, aunque después haya un acuse ya respondido (A&A salía en «Terminados» mientras
+// Alción trabajaba en su video)
+function turnoVivo(l) {
+  return l.find(o => o.estado === 'en_curso') || l.find(o => ['nueva', 'en_cola'].includes(o.estado)) || l[0];
+}
+function temaInterno(k, os, pide) {
+  const l = (os || []).filter(Boolean);
+  const raiz = l.find(o => o.id === k);   // lista corta: «Falta algo tuyo» o «Acceso a…» sí son para el propietario
+  return !pide && !!raiz && INTERNO_RE.test(String(raiz.titulo || '')) && l.every(o => o.origen === 'revisor' || AUTO_RE.test(String(o.texto || '')));
+}
+// el título del chat no cambia nunca (Raúl, 15-dic); en qué va lo dice esta palabra
+function estadoTema(ult, etapa, pide) {
+  if (pide) return 'Espera tu respuesta';
+  if (ult.estado === 'en_curso') return 'Haciéndolo';
+  if (ult.estado === 'nueva') return 'Recibida';
+  if (ult.estado === 'en_cola') return String(ult.texto || '').startsWith('↻') ? 'Alción vuelve sola' : 'En cola';
+  if (ult.estado === 'error') return 'No se pudo';
+  if (ult.estado === 'cancelada') return 'Cancelada';
+  return etapa >= 3 ? 'Listo' : '';
+}
+function ultimoPedido(os) {
+  const o = os.find(x => x.id !== (x.hilo || x.id) && !esAutomatica(x));
+  return o ? `«${vistaPrevia(o.texto).slice(0, 70)}» · ` : '';
+}
 function chatYaTermino(ordenes) {   // 2.1 (cd6428ea): todas sus órdenes ya están en un estado final
   const l = (ordenes || []).filter(Boolean);
   return l.length > 0 && l.every(o => ['lista', 'cancelada', 'error'].includes(o.estado));
